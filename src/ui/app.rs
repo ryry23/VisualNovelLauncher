@@ -678,55 +678,29 @@ impl LauncherApp {
             }
             ViewMode::WideCard => {
                 let cols = if viewport_width >= 960.0 {
-                    3
+                    3u16
                 } else if viewport_width >= 560.0 {
-                    2
+                    2u16
                 } else {
-                    1
+                    1u16
                 };
-                for chunk_start in (0..self.profiles.len()).step_by(cols) {
-                    let mut row = div().flex().flex_row().gap(px(10.0));
-                    for offset in 0..cols {
-                        let idx = chunk_start + offset;
-                        if let Some(profile) = self.profiles.get(idx) {
-                            let is_selected = self.selected == Some(idx);
-                            let icon = self.icons.get(idx).and_then(Clone::clone);
-                            row = row.child(self.render_wide_card(
-                                idx,
-                                profile,
-                                icon,
-                                is_selected,
-                                cx,
-                            ));
-                        } else {
-                            row = row.child(div().flex_1());
-                        }
-                    }
-                    list = list.child(row);
+                let mut grid = div().grid().grid_cols(cols).gap(px(10.0));
+                for (idx, profile) in self.profiles.iter().enumerate() {
+                    let is_selected = self.selected == Some(idx);
+                    let icon = self.icons.get(idx).and_then(Clone::clone);
+                    grid = grid.child(self.render_wide_card(idx, profile, icon, is_selected, cx));
                 }
+                list = list.child(grid);
             }
             ViewMode::SquareCard => {
-                let cols = ((viewport_width - 28.0) / 160.0).floor().clamp(3.0, 5.0) as usize;
-                for chunk_start in (0..self.profiles.len()).step_by(cols) {
-                    let mut row = div().flex().flex_row().gap(px(10.0));
-                    for offset in 0..cols {
-                        let idx = chunk_start + offset;
-                        if let Some(profile) = self.profiles.get(idx) {
-                            let is_selected = self.selected == Some(idx);
-                            let icon = self.icons.get(idx).and_then(Clone::clone);
-                            row = row.child(self.render_square_card(
-                                idx,
-                                profile,
-                                icon,
-                                is_selected,
-                                cx,
-                            ));
-                        } else {
-                            row = row.child(div().flex_1());
-                        }
-                    }
-                    list = list.child(row);
+                let cols = ((viewport_width - 28.0) / 160.0).floor().clamp(3.0, 5.0) as u16;
+                let mut grid = div().grid().grid_cols(cols).gap(px(10.0));
+                for (idx, profile) in self.profiles.iter().enumerate() {
+                    let is_selected = self.selected == Some(idx);
+                    let icon = self.icons.get(idx).and_then(Clone::clone);
+                    grid = grid.child(self.render_square_card(idx, profile, icon, is_selected, cx));
                 }
+                list = list.child(grid);
             }
         }
 
@@ -786,7 +760,7 @@ impl LauncherApp {
 
         div()
             .id(("wide-card", idx))
-            .flex_1()
+            .w_full()
             .min_w_0()
             .p(px(12.0))
             .rounded(px(theme::RADIUS_LG))
@@ -888,7 +862,7 @@ impl LauncherApp {
 
         div()
             .id(("square-card", idx))
-            .flex_1()
+            .w_full()
             .min_w_0()
             .h(px(154.0))
             .p(px(12.0))
