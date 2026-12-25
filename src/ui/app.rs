@@ -16,6 +16,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewMode {
+    WideCard,
+    SquareCard,
+    SlimList,
+}
+
 enum ModalState {
     None,
     Edit(Box<ProfileEditor>),
@@ -53,6 +60,7 @@ pub struct LauncherApp {
     profiles: Vec<AppProfile>,
     icons: Vec<Option<Arc<RenderImage>>>,
     selected: Option<usize>,
+    view_mode: ViewMode,
     running: bool,
     status: String,
     banner: Option<(String, bool)>,
@@ -82,6 +90,7 @@ impl LauncherApp {
             profiles,
             icons,
             selected,
+            view_mode: ViewMode::WideCard,
             running: false,
             status: "アプリを選択してください".to_string(),
             banner,
@@ -439,11 +448,65 @@ impl LauncherApp {
         .detach();
     }
 
+    fn render_view_mode_switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = self.view_mode;
+        div()
+            .p(px(2.0))
+            .rounded(px(theme::RADIUS_SM))
+            .bg(theme::color(theme::BG_INPUT))
+            .border_1()
+            .border_color(theme::color(theme::BORDER_SUBTLE))
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .child(
+                view_mode_button(
+                    "view-mode-wide",
+                    mode == ViewMode::WideCard,
+                    icon_wide_cards(mode == ViewMode::WideCard),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.view_mode = ViewMode::WideCard;
+                    cx.notify();
+                })),
+            )
+            .child(
+                view_mode_button(
+                    "view-mode-square",
+                    mode == ViewMode::SquareCard,
+                    icon_square_cards(mode == ViewMode::SquareCard),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.view_mode = ViewMode::SquareCard;
+                    cx.notify();
+                })),
+            )
+            .child(
+                view_mode_button(
+                    "view-mode-list",
+                    mode == ViewMode::SlimList,
+                    icon_slim_list(mode == ViewMode::SlimList),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.view_mode = ViewMode::SlimList;
+                    cx.notify();
+                })),
+            )
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.selected;
         let can_edit = selected.is_some() && !self.running;
         let can_up = selected.is_some_and(|i| i > 0) && !self.running;
         let can_down = selected.is_some_and(|i| i + 1 < self.profiles.len()) && !self.running;
+        let move_prev_label = match self.view_mode {
+            ViewMode::SlimList => "↑",
+            ViewMode::WideCard | ViewMode::SquareCard => "←",
+        };
+        let move_next_label = match self.view_mode {
+            ViewMode::SlimList => "↓",
+            ViewMode::WideCard | ViewMode::SquareCard => "→",
+        };
 
         div()
             .px(px(16.0))
@@ -483,12 +546,20 @@ impl LauncherApp {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
+                    .child(self.render_view_mode_switcher(cx))
                     .child(
-                        tool_button("btn-up", "↑", can_up, false)
+                        div()
+                            .w(px(1.0))
+                            .h(px(18.0))
+                            .mx(px(2.0))
+                            .bg(theme::color(theme::BORDER_SUBTLE)),
+                    )
+                    .child(
+                        tool_button("btn-up", move_prev_label, can_up, false)
                             .on_click(cx.listener(|this, _, _, cx| this.move_selected(-1, cx))),
                     )
                     .child(
-                        tool_button("btn-down", "↓", can_down, false)
+                        tool_button("btn-down", move_next_label, can_down, false)
                             .on_click(cx.listener(|this, _, _, cx| this.move_selected(1, cx))),
                     )
                     .child(
@@ -556,7 +627,7 @@ impl LauncherApp {
             )
     }
 
-    fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_list(&self, viewport_width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list = div()
             .id("profile-list")
             .flex_1()
@@ -564,7 +635,7 @@ impl LauncherApp {
             .p(px(14.0))
             .flex()
             .flex_col()
-            .gap(px(8.0));
+            .gap(px(10.0));
 
         if self.profiles.is_empty() {
             list = list.child(
@@ -597,11 +668,66 @@ impl LauncherApp {
             return list;
         }
 
-        for (idx, profile) in self.profiles.iter().enumerate() {
-            let is_selected = self.selected == Some(idx);
-            let icon = self.icons.get(idx).and_then(Clone::clone);
-            let row = self.render_profile_row(idx, profile, icon, is_selected, cx);
-            list = list.child(row);
+        match self.view_mode {
+            ViewMode::SlimList => {
+                for (idx, profile) in self.profiles.iter().enumerate() {
+                    let is_selected = self.selected == Some(idx);
+                    let icon = self.icons.get(idx).and_then(Clone::clone);
+                    list = list.child(self.render_profile_row(idx, profile, icon, is_selected, cx));
+                }
+            }
+            ViewMode::WideCard => {
+                let cols = if viewport_width >= 960.0 {
+                    3
+                } else if viewport_width >= 560.0 {
+                    2
+                } else {
+                    1
+                };
+                for chunk_start in (0..self.profiles.len()).step_by(cols) {
+                    let mut row = div().flex().flex_row().gap(px(10.0));
+                    for offset in 0..cols {
+                        let idx = chunk_start + offset;
+                        if let Some(profile) = self.profiles.get(idx) {
+                            let is_selected = self.selected == Some(idx);
+                            let icon = self.icons.get(idx).and_then(Clone::clone);
+                            row = row.child(self.render_wide_card(
+                                idx,
+                                profile,
+                                icon,
+                                is_selected,
+                                cx,
+                            ));
+                        } else {
+                            row = row.child(div().flex_1());
+                        }
+                    }
+                    list = list.child(row);
+                }
+            }
+            ViewMode::SquareCard => {
+                let cols = ((viewport_width - 28.0) / 160.0).floor().clamp(3.0, 5.0) as usize;
+                for chunk_start in (0..self.profiles.len()).step_by(cols) {
+                    let mut row = div().flex().flex_row().gap(px(10.0));
+                    for offset in 0..cols {
+                        let idx = chunk_start + offset;
+                        if let Some(profile) = self.profiles.get(idx) {
+                            let is_selected = self.selected == Some(idx);
+                            let icon = self.icons.get(idx).and_then(Clone::clone);
+                            row = row.child(self.render_square_card(
+                                idx,
+                                profile,
+                                icon,
+                                is_selected,
+                                cx,
+                            ));
+                        } else {
+                            row = row.child(div().flex_1());
+                        }
+                    }
+                    list = list.child(row);
+                }
+            }
         }
 
         list.child(
@@ -618,6 +744,213 @@ impl LauncherApp {
                 .text_color(theme::color(theme::TEXT_MUTED))
                 .child(".exe / .lnk をウィンドウへドラッグ＆ドロップして追加"),
         )
+    }
+
+    fn render_wide_card(
+        &self,
+        idx: usize,
+        profile: &AppProfile,
+        icon: Option<Arc<RenderImage>>,
+        is_selected: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let initial_char = profile.name.chars().next().unwrap_or('V').to_string();
+        let badges = build_profile_badges(profile, self.dpi_percent);
+
+        let icon_box = div()
+            .w(px(44.0))
+            .h(px(44.0))
+            .rounded(px(theme::RADIUS_MD))
+            .bg(theme::color(theme::BG_BADGE))
+            .border_1()
+            .border_color(theme::color(theme::BORDER_SUBTLE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .child(match icon {
+                Some(render_img) => img(render_img).w(px(32.0)).h(px(32.0)).into_any_element(),
+                None => div()
+                    .text_size(px(16.0))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(theme::color(theme::ACCENT))
+                    .child(initial_char)
+                    .into_any_element(),
+            });
+
+        let mut badge_wrap = div().flex().flex_wrap().gap(px(5.0));
+        for (label, highlight) in badges {
+            badge_wrap = badge_wrap.child(badge_pill(label, highlight));
+        }
+
+        div()
+            .id(("wide-card", idx))
+            .flex_1()
+            .min_w_0()
+            .p(px(12.0))
+            .rounded(px(theme::RADIUS_LG))
+            .border_1()
+            .border_color(theme::color(if is_selected {
+                theme::ACCENT
+            } else {
+                theme::BORDER_SUBTLE
+            }))
+            .bg(theme::color(if is_selected {
+                theme::BG_ACTIVE
+            } else {
+                theme::BG_CARD
+            }))
+            .when(!self.running, |s| {
+                s.cursor_pointer().hover(|h| {
+                    h.bg(theme::color(if is_selected {
+                        theme::BG_ACTIVE
+                    } else {
+                        theme::BG_HOVER
+                    }))
+                })
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if this.running {
+                        return;
+                    }
+                    this.selected = Some(idx);
+                    cx.notify();
+                    if event.click_count >= 2 {
+                        this.launch_selected(cx);
+                    }
+                }),
+            )
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(icon_box)
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme::color(theme::TEXT_PRIMARY))
+                            .truncate()
+                            .child(profile.name.clone()),
+                    )
+                    .child(badge_wrap),
+            )
+    }
+
+    fn render_square_card(
+        &self,
+        idx: usize,
+        profile: &AppProfile,
+        icon: Option<Arc<RenderImage>>,
+        is_selected: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let initial_char = profile.name.chars().next().unwrap_or('V').to_string();
+        let badges: Vec<_> = build_profile_badges(profile, self.dpi_percent)
+            .into_iter()
+            .take(2)
+            .collect();
+
+        let icon_box = div()
+            .w(px(52.0))
+            .h(px(52.0))
+            .rounded(px(theme::RADIUS_LG))
+            .bg(theme::color(theme::BG_BADGE))
+            .border_1()
+            .border_color(theme::color(theme::BORDER_SUBTLE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .child(match icon {
+                Some(render_img) => img(render_img).w(px(36.0)).h(px(36.0)).into_any_element(),
+                None => div()
+                    .text_size(px(20.0))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(theme::color(theme::ACCENT))
+                    .child(initial_char)
+                    .into_any_element(),
+            });
+
+        let mut badge_wrap = div().flex().flex_wrap().justify_center().gap(px(4.0));
+        for (label, highlight) in badges {
+            badge_wrap = badge_wrap.child(badge_pill(label, highlight));
+        }
+
+        div()
+            .id(("square-card", idx))
+            .flex_1()
+            .min_w_0()
+            .h(px(154.0))
+            .p(px(12.0))
+            .rounded(px(theme::RADIUS_LG))
+            .border_1()
+            .border_color(theme::color(if is_selected {
+                theme::ACCENT
+            } else {
+                theme::BORDER_SUBTLE
+            }))
+            .bg(theme::color(if is_selected {
+                theme::BG_ACTIVE
+            } else {
+                theme::BG_CARD
+            }))
+            .when(!self.running, |s| {
+                s.cursor_pointer().hover(|h| {
+                    h.bg(theme::color(if is_selected {
+                        theme::BG_ACTIVE
+                    } else {
+                        theme::BG_HOVER
+                    }))
+                })
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if this.running {
+                        return;
+                    }
+                    this.selected = Some(idx);
+                    cx.notify();
+                    if event.click_count >= 2 {
+                        this.launch_selected(cx);
+                    }
+                }),
+            )
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(icon_box)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme::color(theme::TEXT_PRIMARY))
+                            .truncate()
+                            .child(profile.name.clone()),
+                    )
+                    .child(badge_wrap),
+            )
     }
 
     fn render_profile_row(
@@ -1228,8 +1561,9 @@ impl LauncherApp {
 }
 
 impl Render for LauncherApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_editor_preview(cx);
+        let viewport_width = f32::from(window.viewport_size().width);
 
         let mut root = div()
             .id("launcher-root")
@@ -1293,7 +1627,7 @@ impl Render for LauncherApp {
         }
 
         root = root
-            .child(self.render_list(cx))
+            .child(self.render_list(viewport_width, cx))
             .child(self.render_footer(cx));
 
         if let Some(modal) = self.render_modal(cx) {
@@ -1416,6 +1750,117 @@ fn build_profile_badges(profile: &AppProfile, dpi_percent: u32) -> Vec<(String, 
 
 fn parse_clamped_i32(raw: &str, default: i32, min: i32, max: i32) -> i32 {
     raw.trim().parse::<i32>().unwrap_or(default).clamp(min, max)
+}
+
+fn badge_pill(label: String, highlight: bool) -> impl IntoElement {
+    div()
+        .px(px(8.0))
+        .py(px(2.0))
+        .rounded(px(99.0))
+        .bg(theme::color(if highlight {
+            theme::ACCENT_SUBTLE
+        } else {
+            theme::BG_BADGE
+        }))
+        .text_size(px(11.0))
+        .text_color(theme::color(if highlight {
+            theme::TEXT_PRIMARY
+        } else {
+            theme::TEXT_SECONDARY
+        }))
+        .child(label)
+}
+
+fn view_mode_button(
+    id: &'static str,
+    active: bool,
+    icon: impl IntoElement,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .w(px(26.0))
+        .h(px(24.0))
+        .rounded(px(4.0))
+        .bg(theme::color(if active {
+            theme::ACCENT_SUBTLE
+        } else {
+            theme::BG_INPUT
+        }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when(!active, |s| {
+            s.hover(|h| h.bg(theme::color(theme::BG_HOVER)))
+        })
+        .child(icon)
+}
+
+fn icon_wide_cards(active: bool) -> impl IntoElement {
+    let c = theme::color(if active {
+        theme::ACCENT
+    } else {
+        theme::TEXT_MUTED
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .flex()
+                .gap(px(2.0))
+                .child(div().w(px(6.0)).h(px(4.0)).rounded(px(1.0)).bg(c))
+                .child(div().w(px(6.0)).h(px(4.0)).rounded(px(1.0)).bg(c)),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(2.0))
+                .child(div().w(px(6.0)).h(px(4.0)).rounded(px(1.0)).bg(c))
+                .child(div().w(px(6.0)).h(px(4.0)).rounded(px(1.0)).bg(c)),
+        )
+}
+
+fn icon_square_cards(active: bool) -> impl IntoElement {
+    let c = theme::color(if active {
+        theme::ACCENT
+    } else {
+        theme::TEXT_MUTED
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .flex()
+                .gap(px(2.0))
+                .child(div().w(px(5.0)).h(px(5.0)).rounded(px(1.0)).bg(c))
+                .child(div().w(px(5.0)).h(px(5.0)).rounded(px(1.0)).bg(c)),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(2.0))
+                .child(div().w(px(5.0)).h(px(5.0)).rounded(px(1.0)).bg(c))
+                .child(div().w(px(5.0)).h(px(5.0)).rounded(px(1.0)).bg(c)),
+        )
+}
+
+fn icon_slim_list(active: bool) -> impl IntoElement {
+    let c = theme::color(if active {
+        theme::ACCENT
+    } else {
+        theme::TEXT_MUTED
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.5))
+        .child(div().w(px(13.0)).h(px(2.0)).rounded(px(1.0)).bg(c))
+        .child(div().w(px(13.0)).h(px(2.0)).rounded(px(1.0)).bg(c))
+        .child(div().w(px(13.0)).h(px(2.0)).rounded(px(1.0)).bg(c))
 }
 
 fn field_label(text: &'static str) -> impl IntoElement {
