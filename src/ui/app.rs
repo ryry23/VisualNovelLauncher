@@ -8,8 +8,8 @@ use crate::win32::launch::{LaunchInfo, launch_shell_execute};
 use crate::win32::process;
 use gpui::{
     AnyElement, Context, Entity, ExternalPaths, FocusHandle, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, Render, RenderImage, SharedString, Window, div, img, prelude::*,
-    px,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage, SharedString, Window, div,
+    img, prelude::*, px,
 };
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,36 @@ enum ViewMode {
     WideCard,
     SquareCard,
     SlimList,
+}
+
+#[derive(Clone)]
+struct DraggedProfile {
+    index: usize,
+    name: String,
+}
+
+struct DragPreview(String);
+
+impl Render for DragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(12.0))
+            .py(px(6.0))
+            .rounded(px(theme::RADIUS_MD))
+            .bg(theme::color(theme::BG_CARD))
+            .border_1()
+            .border_color(theme::color(theme::ACCENT))
+            .text_size(px(12.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme::color(theme::TEXT_PRIMARY))
+            .opacity(0.92)
+            .child(self.0.clone())
+    }
+}
+
+struct ContextMenuState {
+    index: usize,
+    position: Point<Pixels>,
 }
 
 enum ModalState {
@@ -67,6 +97,7 @@ pub struct LauncherApp {
     dpi_percent: u32,
     display_summary: String,
     modal: ModalState,
+    context_menu: Option<ContextMenuState>,
     drop_queue: VecDeque<PathBuf>,
 }
 
@@ -97,6 +128,7 @@ impl LauncherApp {
             dpi_percent,
             display_summary,
             modal: ModalState::None,
+            context_menu: None,
             drop_queue: VecDeque::new(),
         }
     }
@@ -341,23 +373,70 @@ impl LauncherApp {
         cx.notify();
     }
 
-    fn move_selected(&mut self, offset: isize, cx: &mut Context<Self>) {
-        if self.running {
+    fn reorder_profile(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if self.running || from == to || from >= self.profiles.len() || to >= self.profiles.len() {
             return;
         }
-        let Some(index) = self.selected else {
-            return;
-        };
-        let dest = index as isize + offset;
-        if dest < 0 || dest >= self.profiles.len() as isize {
-            return;
+        let profile = self.profiles.remove(from);
+        self.profiles.insert(to, profile);
+        if from < self.icons.len() && to <= self.icons.len() {
+            let icon = self.icons.remove(from);
+            self.icons.insert(to.min(self.icons.len()), icon);
         }
-        let dest = dest as usize;
-        self.profiles.swap(index, dest);
-        self.icons.swap(index, dest);
-        self.selected = Some(dest);
+        self.selected = Some(to);
+        self.context_menu = None;
         self.save_profiles();
         cx.notify();
+    }
+
+    fn bind_item_interactions(
+        &self,
+        el: gpui::Stateful<gpui::Div>,
+        idx: usize,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let running = self.running;
+        el.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if this.running {
+                    return;
+                }
+                this.context_menu = None;
+                this.selected = Some(idx);
+                cx.notify();
+                if event.click_count >= 2 {
+                    this.launch_selected(cx);
+                }
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if this.running {
+                    return;
+                }
+                this.selected = Some(idx);
+                this.context_menu = Some(ContextMenuState {
+                    index: idx,
+                    position: event.position,
+                });
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        )
+        .when(!running, |s| {
+            s.on_drag(DraggedProfile { index: idx, name }, |drag, _, _, cx| {
+                cx.new(|_| DragPreview(drag.name.clone()))
+            })
+            .drag_over::<DraggedProfile>(|style, _, _, _| {
+                style.border_color(theme::color(theme::TEXT_WARNING))
+            })
+            .on_drop(cx.listener(move |this, dragged: &DraggedProfile, _, cx| {
+                this.reorder_profile(dragged.index, idx, cx);
+            }))
+        })
     }
 
     fn confirm_delete(&mut self, cx: &mut Context<Self>) {
@@ -495,19 +574,6 @@ impl LauncherApp {
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.selected;
-        let can_edit = selected.is_some() && !self.running;
-        let can_up = selected.is_some_and(|i| i > 0) && !self.running;
-        let can_down = selected.is_some_and(|i| i + 1 < self.profiles.len()) && !self.running;
-        let move_prev_label = match self.view_mode {
-            ViewMode::SlimList => "↑",
-            ViewMode::WideCard | ViewMode::SquareCard => "←",
-        };
-        let move_next_label = match self.view_mode {
-            ViewMode::SlimList => "↓",
-            ViewMode::WideCard | ViewMode::SquareCard => "→",
-        };
-
         div()
             .px(px(16.0))
             .py(px(12.0))
@@ -545,46 +611,8 @@ impl LauncherApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(self.render_view_mode_switcher(cx))
-                    .child(
-                        div()
-                            .w(px(1.0))
-                            .h(px(18.0))
-                            .mx(px(2.0))
-                            .bg(theme::color(theme::BORDER_SUBTLE)),
-                    )
-                    .child(
-                        tool_button("btn-up", move_prev_label, can_up, false)
-                            .on_click(cx.listener(|this, _, _, cx| this.move_selected(-1, cx))),
-                    )
-                    .child(
-                        tool_button("btn-down", move_next_label, can_down, false)
-                            .on_click(cx.listener(|this, _, _, cx| this.move_selected(1, cx))),
-                    )
-                    .child(
-                        tool_button("btn-edit", "編集", can_edit, false).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                if let Some(idx) = this.selected
-                                    && let Some(p) = this.profiles.get(idx).cloned()
-                                {
-                                    this.open_editor(Some(idx), p, cx);
-                                }
-                            },
-                        )),
-                    )
-                    .child(
-                        tool_button("btn-remove", "−", can_edit, true).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                if let Some(idx) = this.selected
-                                    && !this.running
-                                {
-                                    this.modal = ModalState::ConfirmDelete(idx);
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                    )
                     .child(
                         div()
                             .id("btn-add")
@@ -612,6 +640,7 @@ impl LauncherApp {
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if !this.running {
+                                    this.context_menu = None;
                                     this.open_editor(
                                         None,
                                         AppProfile {
@@ -758,7 +787,7 @@ impl LauncherApp {
             badge_wrap = badge_wrap.child(badge_pill(label, highlight));
         }
 
-        div()
+        let card = div()
             .id(("wide-card", idx))
             .w_full()
             .min_w_0()
@@ -783,20 +812,9 @@ impl LauncherApp {
                         theme::BG_HOVER
                     }))
                 })
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    if this.running {
-                        return;
-                    }
-                    this.selected = Some(idx);
-                    cx.notify();
-                    if event.click_count >= 2 {
-                        this.launch_selected(cx);
-                    }
-                }),
-            )
+            });
+
+        self.bind_item_interactions(card, idx, profile.name.clone(), cx)
             .flex()
             .items_center()
             .gap(px(12.0))
@@ -860,7 +878,7 @@ impl LauncherApp {
             badge_wrap = badge_wrap.child(badge_pill(label, highlight));
         }
 
-        div()
+        let card = div()
             .id(("square-card", idx))
             .w_full()
             .min_w_0()
@@ -886,20 +904,9 @@ impl LauncherApp {
                         theme::BG_HOVER
                     }))
                 })
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    if this.running {
-                        return;
-                    }
-                    this.selected = Some(idx);
-                    cx.notify();
-                    if event.click_count >= 2 {
-                        this.launch_selected(cx);
-                    }
-                }),
-            )
+            });
+
+        self.bind_item_interactions(card, idx, profile.name.clone(), cx)
             .flex()
             .flex_col()
             .items_center()
@@ -982,7 +989,7 @@ impl LauncherApp {
             );
         }
 
-        div()
+        let row = div()
             .id(("profile-row", idx))
             .px(px(12.0))
             .py(px(10.0))
@@ -1006,20 +1013,9 @@ impl LauncherApp {
                         theme::BG_HOVER
                     }))
                 })
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    if this.running {
-                        return;
-                    }
-                    this.selected = Some(idx);
-                    cx.notify();
-                    if event.click_count >= 2 {
-                        this.launch_selected(cx);
-                    }
-                }),
-            )
+            });
+
+        self.bind_item_interactions(row, idx, profile.name.clone(), cx)
             .flex()
             .items_center()
             .justify_between()
@@ -1061,74 +1057,202 @@ impl LauncherApp {
 
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let can_launch = self.selected.is_some() && !self.running;
-        let selected_name = self
-            .selected
-            .and_then(|i| self.profiles.get(i))
-            .map(|p| p.name.as_str());
+        let selected_profile = self.selected.and_then(|i| self.profiles.get(i));
+
+        let status_text = if self.running {
+            self.status.clone()
+        } else if let Some(profile) = selected_profile {
+            format!(
+                "{}  ·  ダブルクリックで起動 / 右クリックでメニュー",
+                profile.path
+            )
+        } else {
+            "アプリを選択してください".to_string()
+        };
 
         let button_label = if self.running {
-            "実行中…".to_string()
-        } else if let Some(name) = selected_name {
-            format!("▶ 起動（{name}）")
+            "実行中…"
         } else {
-            "▶ 起動".to_string()
+            "▶ 起動"
         };
 
         div()
             .px(px(16.0))
-            .py(px(12.0))
+            .py(px(10.0))
             .bg(theme::color(theme::BG_SURFACE))
             .border_t_1()
             .border_color(theme::color(theme::BORDER_SUBTLE))
             .flex()
-            .flex_col()
-            .gap(px(10.0))
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
             .child(
                 div()
-                    .id("btn-launch")
-                    .w_full()
-                    .h(px(38.0))
-                    .rounded(px(theme::RADIUS_MD))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(13.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .bg(theme::color(if can_launch {
-                        theme::ACCENT
-                    } else if self.running {
-                        theme::BG_WARNING
-                    } else {
-                        theme::BG_BADGE
-                    }))
-                    .text_color(theme::color(if can_launch {
-                        theme::TEXT_ON_ACCENT
-                    } else if self.running {
+                    .min_w_0()
+                    .flex_1()
+                    .text_size(px(11.0))
+                    .text_color(theme::color(if self.running {
                         theme::TEXT_WARNING
                     } else {
                         theme::TEXT_MUTED
                     }))
-                    .when(can_launch, |s| {
-                        s.cursor_pointer()
-                            .hover(|h| h.bg(theme::color(theme::ACCENT_HOVER)))
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.launch_selected(cx)))
-                    .child(button_label),
+                    .truncate()
+                    .child(status_text),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
                     .gap(px(12.0))
-                    .text_size(px(11.0))
-                    .text_color(theme::color(theme::TEXT_MUTED))
-                    .child(div().truncate().child(self.status.clone()))
-                    .child(div().flex_shrink_0().child(format!(
-                        "DPI {}% · {}",
-                        self.dpi_percent, self.display_summary
-                    ))),
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(theme::color(theme::TEXT_MUTED))
+                            .child(format!(
+                                "DPI {}% · {}",
+                                self.dpi_percent, self.display_summary
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("btn-launch")
+                            .h(px(30.0))
+                            .px(px(14.0))
+                            .rounded(px(theme::RADIUS_SM))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .bg(theme::color(if can_launch {
+                                theme::ACCENT
+                            } else if self.running {
+                                theme::BG_WARNING
+                            } else {
+                                theme::BG_BADGE
+                            }))
+                            .text_color(theme::color(if can_launch {
+                                theme::TEXT_ON_ACCENT
+                            } else if self.running {
+                                theme::TEXT_WARNING
+                            } else {
+                                theme::TEXT_MUTED
+                            }))
+                            .when(can_launch, |s| {
+                                s.cursor_pointer()
+                                    .hover(|h| h.bg(theme::color(theme::ACCENT_HOVER)))
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.launch_selected(cx)))
+                            .child(button_label),
+                    ),
             )
+    }
+
+    fn render_context_menu(
+        &self,
+        viewport_width: f32,
+        viewport_height: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let menu = self.context_menu.as_ref()?;
+        let idx = menu.index;
+        if idx >= self.profiles.len() || self.running {
+            return None;
+        }
+        let menu_w = 156.0f32;
+        let menu_h = 114.0f32;
+        let left = f32::from(menu.position.x)
+            .min((viewport_width - menu_w - 8.0).max(8.0))
+            .max(8.0);
+        let top = f32::from(menu.position.y)
+            .min((viewport_height - menu_h - 8.0).max(8.0))
+            .max(8.0);
+
+        Some(
+            div()
+                .id("context-menu-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.context_menu = None;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, _, cx| {
+                        this.context_menu = None;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("context-menu-popup")
+                        .absolute()
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(menu_w))
+                        .p(px(4.0))
+                        .rounded(px(theme::RADIUS_MD))
+                        .bg(theme::color(theme::BG_CARD))
+                        .border_1()
+                        .border_color(theme::color(theme::BORDER_STRONG))
+                        .shadow_lg()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            context_menu_item("ctx-launch", "▶", "起動", false).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.context_menu = None;
+                                    this.selected = Some(idx);
+                                    this.launch_selected(cx);
+                                }),
+                            ),
+                        )
+                        .child(context_menu_item("ctx-edit", "✎", "編集", false).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.context_menu = None;
+                                if let Some(p) = this.profiles.get(idx).cloned() {
+                                    this.open_editor(Some(idx), p, cx);
+                                }
+                            }),
+                        ))
+                        .child(
+                            div()
+                                .my(px(2.0))
+                                .h(px(1.0))
+                                .bg(theme::color(theme::BORDER_SUBTLE)),
+                        )
+                        .child(
+                            div()
+                                .id("ctx-delete")
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .rounded(px(4.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .text_size(px(12.0))
+                                .text_color(theme::color(theme::TEXT_DANGER))
+                                .cursor_pointer()
+                                .hover(|h| h.bg(theme::color(theme::BG_DANGER_HOVER)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.context_menu = None;
+                                    this.modal = ModalState::ConfirmDelete(idx);
+                                    cx.notify();
+                                }))
+                                .child(icon_trash())
+                                .child("削除"),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_modal(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1537,7 +1661,9 @@ impl LauncherApp {
 impl Render for LauncherApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_editor_preview(cx);
-        let viewport_width = f32::from(window.viewport_size().width);
+        let viewport_size = window.viewport_size();
+        let viewport_width = f32::from(viewport_size.width);
+        let viewport_height = f32::from(viewport_size.height);
 
         let mut root = div()
             .id("launcher-root")
@@ -1552,8 +1678,13 @@ impl Render for LauncherApp {
                 this.handle_file_drop(paths, cx);
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && !matches!(this.modal, ModalState::None) {
-                    this.cancel_modal(cx);
+                if event.keystroke.key == "escape" {
+                    if this.context_menu.is_some() {
+                        this.context_menu = None;
+                        cx.notify();
+                    } else if !matches!(this.modal, ModalState::None) {
+                        this.cancel_modal(cx);
+                    }
                 }
             }))
             .child(self.render_toolbar(cx));
@@ -1603,6 +1734,10 @@ impl Render for LauncherApp {
         root = root
             .child(self.render_list(viewport_width, cx))
             .child(self.render_footer(cx));
+
+        if let Some(menu) = self.render_context_menu(viewport_width, viewport_height, cx) {
+            root = root.child(menu);
+        }
 
         if let Some(modal) = self.render_modal(cx) {
             root = root.child(modal);
@@ -1835,6 +1970,61 @@ fn icon_slim_list(active: bool) -> impl IntoElement {
         .child(div().w(px(13.0)).h(px(2.0)).rounded(px(1.0)).bg(c))
         .child(div().w(px(13.0)).h(px(2.0)).rounded(px(1.0)).bg(c))
         .child(div().w(px(13.0)).h(px(2.0)).rounded(px(1.0)).bg(c))
+}
+
+fn context_menu_item(
+    id: &'static str,
+    glyph: &'static str,
+    label: &'static str,
+    danger: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(28.0))
+        .px(px(10.0))
+        .rounded(px(4.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(12.0))
+        .text_color(theme::color(if danger {
+            theme::TEXT_DANGER
+        } else {
+            theme::TEXT_PRIMARY
+        }))
+        .cursor_pointer()
+        .hover(move |h| {
+            h.bg(theme::color(if danger {
+                theme::BG_DANGER_HOVER
+            } else {
+                theme::BG_HOVER
+            }))
+        })
+        .child(div().w(px(13.0)).text_center().child(glyph))
+        .child(label)
+}
+
+fn icon_trash() -> impl IntoElement {
+    let c = theme::color(theme::TEXT_DANGER);
+    div()
+        .w(px(13.0))
+        .h(px(13.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(1.0))
+        .child(div().w(px(5.0)).h(px(1.5)).rounded(px(0.5)).bg(c))
+        .child(div().w(px(11.0)).h(px(1.5)).rounded(px(0.5)).bg(c))
+        .child(
+            div()
+                .w(px(8.0))
+                .h(px(7.0))
+                .rounded_b(px(1.5))
+                .border_1()
+                .border_t_0()
+                .border_color(c),
+        )
 }
 
 fn field_label(text: &'static str) -> impl IntoElement {
