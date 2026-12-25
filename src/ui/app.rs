@@ -733,20 +733,7 @@ impl LauncherApp {
             }
         }
 
-        list.child(
-            div()
-                .mt(px(4.0))
-                .py(px(10.0))
-                .rounded(px(theme::RADIUS_MD))
-                .border_1()
-                .border_color(theme::color(theme::BORDER_SUBTLE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.0))
-                .text_color(theme::color(theme::TEXT_MUTED))
-                .child(".exe / .lnk をウィンドウへドラッグ＆ドロップして追加"),
-        )
+        list
     }
 
     fn render_wide_card(
