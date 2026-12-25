@@ -15,15 +15,24 @@ permissions:
 
 jobs:
   release:
-    runs-on: windows-latest
+    runs-on: windows-2022
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
 
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 8.0.x
+      - name: Set up Rust and Windows SDK
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt,clippy
+          rustup override set stable-x86_64-pc-windows-msvc
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" -File |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK x64 fxc.exe is missing' }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+
+      - uses: Swatinem/rust-cache@v2
 
       - name: Build release package
         shell: pwsh
@@ -34,20 +43,10 @@ jobs:
           $packageDirectory = Join-Path $PWD "artifacts/$packageName"
           $zipPath = Join-Path $PWD "artifacts/$packageName.zip"
 
-          dotnet publish VisualNovelLauncher.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained false `
-            -p:DebugType=None `
-            -p:DebugSymbols=false `
-            -o $packageDirectory
-
+          ./build-release.ps1 -OutputDirectory $packageDirectory
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          Copy-Item LICENSE $packageDirectory/LICENSE
-          Copy-Item README.md $packageDirectory/README.md
           Compress-Archive -Path "$packageDirectory/*" -DestinationPath $zipPath
-
           "RELEASE_ASSET=$zipPath" >> $env:GITHUB_ENV
 
       - name: Upload package to GitHub Release

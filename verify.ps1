@@ -15,6 +15,8 @@ $steps = [Collections.Generic.List[object]]::new()
 $stepIndex = 0
 $totalSteps = 2
 
+. "$PSScriptRoot\scripts\toolchain.ps1"
+
 function Get-GitExe {
     if (Test-Path 'C:\Program Files\Git\cmd\git.exe') {
         return 'C:\Program Files\Git\cmd\git.exe'
@@ -29,24 +31,19 @@ function Get-VerificationScope([string[]]$ChangedPaths) {
         return 'Docs'
     }
     $hasCodeOrBuild = @($ChangedPaths | Where-Object {
-        $_ -match '\.(cs|csproj|sln)$' -or
-        $_ -match '^build-release\.ps1$' -or
+        $_ -match '\.(rs|toml|rc|manifest)$' -or
+        $_ -match '^Cargo\.lock$' -or
+        $_ -match '^(build-release\.ps1|scripts/)' -or
         $_ -match '^\.github/workflows/'
     }).Count -gt 0
     if ($hasCodeOrBuild) { return 'Code' }
     return 'Docs'
 }
 
-function Test-DotNet8Sdk {
-    $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
-    if (-not $dotnet) { return $false }
-    $preference = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $sdks = @(& $dotnet.Source --list-sdks 2>$null)
-    $code = $LASTEXITCODE
-    $ErrorActionPreference = $preference
-    if ($code -ne 0) { return $false }
-    return (@($sdks | Where-Object { $_ -match '^8\.' }).Count -gt 0)
+function Test-CargoReady {
+    $null = Use-VnlToolchain
+    $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+    return $null -ne $cargo
 }
 
 function Invoke-Check([string]$Name, [string]$Executable, [string[]]$Arguments) {
@@ -64,7 +61,7 @@ function Invoke-Check([string]$Name, [string]$Executable, [string[]]$Arguments) 
     if ($code -ne 0) {
         Write-Host "[$script:stepIndex/$totalSteps] $Name failed (${elapsed}s)"
         if (Test-Path -LiteralPath $log) {
-            Get-Content -LiteralPath $log -Tail 25 | Write-Output
+            Get-Content -LiteralPath $log -Tail 35 | Write-Output
         }
         throw "$Name failed (exit $code)"
     }
@@ -77,6 +74,9 @@ function Test-PowerShellSyntax {
     Write-Host "[$script:stepIndex/$totalSteps] ps-syntax ..."
     $psFiles = @(
         Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File
+        if (Test-Path (Join-Path $PSScriptRoot 'scripts')) {
+            Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'scripts') -Filter '*.ps1' -File
+        }
         if (Test-Path (Join-Path $PSScriptRoot '.agents\hooks')) {
             Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '.agents\hooks') -Filter '*.ps1' -File
         }
@@ -115,11 +115,11 @@ try {
     }
     $willBuild = $Scope -in @('Code', 'All')
     $willPublish = $Scope -eq 'All' -and -not $SkipPublish
-    $hasSdk = if ($willBuild) { Test-DotNet8Sdk } else { $false }
-    $totalSteps = 2 + $(if ($willBuild) { 1 } else { 0 }) + $(if ($willPublish) { 1 } else { 0 })
+    $hasCargo = if ($willBuild) { Test-CargoReady } else { $false }
+    $totalSteps = 2 + $(if ($willBuild) { 3 } else { 0 }) + $(if ($willPublish) { 1 } else { 0 })
 
     if ($PlanOnly) {
-        Write-Output "Scope: $Scope; build: $willBuild; publish: $willPublish; dotnet8-sdk: $hasSdk"
+        Write-Output "Scope: $Scope; build: $willBuild; publish: $willPublish; cargo: $hasCargo"
         Write-Output 'Real GUI: required only for changed visuals/Win32 behavior; see docs/TESTING.md.'
         exit 0
     }
@@ -128,11 +128,13 @@ try {
     Test-PowerShellSyntax
 
     if ($willBuild) {
-        if (-not $hasSdk) {
-            throw '.NET 8 SDK が見つかりません。ローカルでビルド検証できないため、GitHub Actions (build.yml) で検証してください。'
+        if (-not $hasCargo) {
+            throw 'Rust ツールチェーンが見つかりません。先に .\scripts\setup-toolchain.ps1 を実行してください。'
         }
-        $dotnet = (Get-Command dotnet).Source
-        Invoke-Check 'dotnet-build' $dotnet @('build', 'VisualNovelLauncher.csproj', '-c', 'Release')
+        $cargo = (Get-Command cargo).Source
+        Invoke-Check 'cargo-fmt' $cargo @('fmt', '--all', '--', '--check')
+        Invoke-Check 'cargo-clippy' $cargo @('clippy', '--all-targets', '--locked', '--', '-D', 'warnings')
+        Invoke-Check 'cargo-test' $cargo @('test', '--locked')
         if ($willPublish) {
             $publishOut = Join-Path $logDir 'publish'
             $shell = (Get-Process -Id $PID).Path

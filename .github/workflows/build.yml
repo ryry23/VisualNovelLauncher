@@ -6,21 +6,33 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2022
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 8.0.x
-      - name: Build
-        run: dotnet build VisualNovelLauncher.csproj -c Release
-      - name: Publish
-        run: dotnet publish VisualNovelLauncher.csproj -c Release -r win-x64 --self-contained false -o publish
-      - name: Include documentation
+          fetch-depth: 0
+
+      - name: Set up Rust and Windows SDK
         shell: pwsh
         run: |
-          Copy-Item LICENSE publish/LICENSE
-          Copy-Item README.md publish/README.md
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt,clippy
+          rustup override set stable-x86_64-pc-windows-msvc
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" -File |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK x64 fxc.exe is missing' }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify
+        shell: pwsh
+        run: ./verify.ps1 -Scope Code
+
+      - name: Package
+        shell: pwsh
+        run: ./build-release.ps1 -OutputDirectory publish
+
       - uses: actions/upload-artifact@v7
         with:
           name: VisualNovelLauncher-win-x64
