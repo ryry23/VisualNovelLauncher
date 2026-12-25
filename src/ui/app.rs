@@ -27,24 +27,170 @@ enum ViewMode {
 struct DraggedProfile {
     index: usize,
     name: String,
+    path: String,
+    icon: Option<Arc<RenderImage>>,
+    badges: Vec<(String, bool)>,
+    view_mode: ViewMode,
+    card_width: f32,
 }
 
-struct DragPreview(String);
+struct DragPreview(DraggedProfile);
 
 impl Render for DragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px(px(12.0))
-            .py(px(6.0))
-            .rounded(px(theme::RADIUS_MD))
-            .bg(theme::color(theme::BG_CARD))
-            .border_1()
-            .border_color(theme::color(theme::ACCENT))
-            .text_size(px(12.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(theme::color(theme::TEXT_PRIMARY))
-            .opacity(0.92)
-            .child(self.0.clone())
+        let d = &self.0;
+        let initial_char = d.name.chars().next().unwrap_or('V').to_string();
+
+        match d.view_mode {
+            ViewMode::WideCard => {
+                let mut badge_wrap = div().flex().flex_wrap().gap(px(5.0));
+                for (label, highlight) in &d.badges {
+                    badge_wrap = badge_wrap.child(badge_pill(label.clone(), *highlight));
+                }
+                div()
+                    .w(px(d.card_width))
+                    .p(px(12.0))
+                    .rounded(px(theme::RADIUS_LG))
+                    .bg(theme::color(theme::BG_ACTIVE))
+                    .border_1()
+                    .border_color(theme::color(theme::ACCENT))
+                    .shadow_xl()
+                    .opacity(0.92)
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(profile_icon_box(
+                        d.icon.as_ref(),
+                        &initial_char,
+                        44.0,
+                        32.0,
+                        16.0,
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme::color(theme::TEXT_PRIMARY))
+                                    .truncate()
+                                    .child(d.name.clone()),
+                            )
+                            .child(badge_wrap),
+                    )
+            }
+            ViewMode::SquareCard => {
+                let mut badge_wrap = div().flex().flex_wrap().justify_center().gap(px(4.0));
+                for (label, highlight) in d.badges.iter().take(2) {
+                    badge_wrap = badge_wrap.child(badge_pill(label.clone(), *highlight));
+                }
+                div()
+                    .w(px(d.card_width))
+                    .h(px(154.0))
+                    .p(px(12.0))
+                    .rounded(px(theme::RADIUS_LG))
+                    .bg(theme::color(theme::BG_ACTIVE))
+                    .border_1()
+                    .border_color(theme::color(theme::ACCENT))
+                    .shadow_xl()
+                    .opacity(0.92)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(profile_icon_box(
+                        d.icon.as_ref(),
+                        &initial_char,
+                        52.0,
+                        36.0,
+                        20.0,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_center()
+                                    .text_size(px(12.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme::color(theme::TEXT_PRIMARY))
+                                    .truncate()
+                                    .child(d.name.clone()),
+                            )
+                            .child(badge_wrap),
+                    )
+            }
+            ViewMode::SlimList => {
+                let mut badge_row = div().flex().items_center().gap(px(6.0)).flex_shrink_0();
+                for (label, highlight) in &d.badges {
+                    badge_row = badge_row.child(badge_pill(label.clone(), *highlight));
+                }
+                div()
+                    .w(px(d.card_width))
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .rounded(px(theme::RADIUS_MD))
+                    .bg(theme::color(theme::BG_ACTIVE))
+                    .border_1()
+                    .border_color(theme::color(theme::ACCENT))
+                    .shadow_xl()
+                    .opacity(0.92)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.0))
+                            .min_w_0()
+                            .flex_1()
+                            .child(profile_icon_box(
+                                d.icon.as_ref(),
+                                &initial_char,
+                                36.0,
+                                28.0,
+                                14.0,
+                            ))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(theme::color(theme::TEXT_PRIMARY))
+                                            .truncate()
+                                            .child(d.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(theme::color(theme::TEXT_MUTED))
+                                            .truncate()
+                                            .child(d.path.clone()),
+                                    ),
+                            ),
+                    )
+                    .child(badge_row)
+            }
+        }
     }
 }
 
@@ -392,11 +538,11 @@ impl LauncherApp {
     fn bind_item_interactions(
         &self,
         el: gpui::Stateful<gpui::Div>,
-        idx: usize,
-        name: String,
+        drag_data: DraggedProfile,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let running = self.running;
+        let idx = drag_data.index;
         el.on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -427,8 +573,8 @@ impl LauncherApp {
             }),
         )
         .when(!running, |s| {
-            s.on_drag(DraggedProfile { index: idx, name }, |drag, _, _, cx| {
-                cx.new(|_| DragPreview(drag.name.clone()))
+            s.on_drag(drag_data, |drag, _, _, cx| {
+                cx.new(|_| DragPreview(drag.clone()))
             })
             .drag_over::<DraggedProfile>(|style, _, _, _| {
                 style.border_color(theme::color(theme::TEXT_WARNING))
@@ -697,12 +843,20 @@ impl LauncherApp {
             return list;
         }
 
+        let inner_width = (viewport_width - 28.0).max(200.0);
         match self.view_mode {
             ViewMode::SlimList => {
                 for (idx, profile) in self.profiles.iter().enumerate() {
                     let is_selected = self.selected == Some(idx);
                     let icon = self.icons.get(idx).and_then(Clone::clone);
-                    list = list.child(self.render_profile_row(idx, profile, icon, is_selected, cx));
+                    list = list.child(self.render_profile_row(
+                        idx,
+                        profile,
+                        icon,
+                        is_selected,
+                        inner_width,
+                        cx,
+                    ));
                 }
             }
             ViewMode::WideCard => {
@@ -713,21 +867,39 @@ impl LauncherApp {
                 } else {
                     1u16
                 };
+                let card_width =
+                    ((inner_width - 10.0 * f32::from(cols - 1)) / f32::from(cols)).max(160.0);
                 let mut grid = div().grid().grid_cols(cols).gap(px(10.0));
                 for (idx, profile) in self.profiles.iter().enumerate() {
                     let is_selected = self.selected == Some(idx);
                     let icon = self.icons.get(idx).and_then(Clone::clone);
-                    grid = grid.child(self.render_wide_card(idx, profile, icon, is_selected, cx));
+                    grid = grid.child(self.render_wide_card(
+                        idx,
+                        profile,
+                        icon,
+                        is_selected,
+                        card_width,
+                        cx,
+                    ));
                 }
                 list = list.child(grid);
             }
             ViewMode::SquareCard => {
                 let cols = ((viewport_width - 28.0) / 160.0).floor().clamp(3.0, 5.0) as u16;
+                let card_width =
+                    ((inner_width - 10.0 * f32::from(cols - 1)) / f32::from(cols)).max(120.0);
                 let mut grid = div().grid().grid_cols(cols).gap(px(10.0));
                 for (idx, profile) in self.profiles.iter().enumerate() {
                     let is_selected = self.selected == Some(idx);
                     let icon = self.icons.get(idx).and_then(Clone::clone);
-                    grid = grid.child(self.render_square_card(idx, profile, icon, is_selected, cx));
+                    grid = grid.child(self.render_square_card(
+                        idx,
+                        profile,
+                        icon,
+                        is_selected,
+                        card_width,
+                        cx,
+                    ));
                 }
                 list = list.child(grid);
             }
@@ -742,32 +914,22 @@ impl LauncherApp {
         profile: &AppProfile,
         icon: Option<Arc<RenderImage>>,
         is_selected: bool,
+        card_width: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let initial_char = profile.name.chars().next().unwrap_or('V').to_string();
         let badges = build_profile_badges(profile, self.dpi_percent);
+        let drag_data = DraggedProfile {
+            index: idx,
+            name: profile.name.clone(),
+            path: profile.path.clone(),
+            icon: icon.clone(),
+            badges: badges.clone(),
+            view_mode: ViewMode::WideCard,
+            card_width,
+        };
 
-        let icon_box = div()
-            .w(px(44.0))
-            .h(px(44.0))
-            .rounded(px(theme::RADIUS_MD))
-            .bg(theme::color(theme::BG_BADGE))
-            .border_1()
-            .border_color(theme::color(theme::BORDER_SUBTLE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .overflow_hidden()
-            .child(match icon {
-                Some(render_img) => img(render_img).w(px(32.0)).h(px(32.0)).into_any_element(),
-                None => div()
-                    .text_size(px(16.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme::color(theme::ACCENT))
-                    .child(initial_char)
-                    .into_any_element(),
-            });
+        let icon_box = profile_icon_box(icon.as_ref(), &initial_char, 44.0, 32.0, 16.0);
 
         let mut badge_wrap = div().flex().flex_wrap().gap(px(5.0));
         for (label, highlight) in badges {
@@ -801,7 +963,7 @@ impl LauncherApp {
                 })
             });
 
-        self.bind_item_interactions(card, idx, profile.name.clone(), cx)
+        self.bind_item_interactions(card, drag_data, cx)
             .flex()
             .items_center()
             .gap(px(12.0))
@@ -831,34 +993,23 @@ impl LauncherApp {
         profile: &AppProfile,
         icon: Option<Arc<RenderImage>>,
         is_selected: bool,
+        card_width: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let initial_char = profile.name.chars().next().unwrap_or('V').to_string();
-        let badges: Vec<_> = build_profile_badges(profile, self.dpi_percent)
-            .into_iter()
-            .take(2)
-            .collect();
+        let all_badges = build_profile_badges(profile, self.dpi_percent);
+        let drag_data = DraggedProfile {
+            index: idx,
+            name: profile.name.clone(),
+            path: profile.path.clone(),
+            icon: icon.clone(),
+            badges: all_badges.clone(),
+            view_mode: ViewMode::SquareCard,
+            card_width,
+        };
+        let badges: Vec<_> = all_badges.into_iter().take(2).collect();
 
-        let icon_box = div()
-            .w(px(52.0))
-            .h(px(52.0))
-            .rounded(px(theme::RADIUS_LG))
-            .bg(theme::color(theme::BG_BADGE))
-            .border_1()
-            .border_color(theme::color(theme::BORDER_SUBTLE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .child(match icon {
-                Some(render_img) => img(render_img).w(px(36.0)).h(px(36.0)).into_any_element(),
-                None => div()
-                    .text_size(px(20.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme::color(theme::ACCENT))
-                    .child(initial_char)
-                    .into_any_element(),
-            });
+        let icon_box = profile_icon_box(icon.as_ref(), &initial_char, 52.0, 36.0, 20.0);
 
         let mut badge_wrap = div().flex().flex_wrap().justify_center().gap(px(4.0));
         for (label, highlight) in badges {
@@ -893,7 +1044,7 @@ impl LauncherApp {
                 })
             });
 
-        self.bind_item_interactions(card, idx, profile.name.clone(), cx)
+        self.bind_item_interactions(card, drag_data, cx)
             .flex()
             .flex_col()
             .items_center()
@@ -927,53 +1078,26 @@ impl LauncherApp {
         profile: &AppProfile,
         icon: Option<Arc<RenderImage>>,
         is_selected: bool,
+        row_width: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let initial_char = profile.name.chars().next().unwrap_or('V').to_string();
         let badges = build_profile_badges(profile, self.dpi_percent);
+        let drag_data = DraggedProfile {
+            index: idx,
+            name: profile.name.clone(),
+            path: profile.path.clone(),
+            icon: icon.clone(),
+            badges: badges.clone(),
+            view_mode: ViewMode::SlimList,
+            card_width: row_width,
+        };
 
-        let icon_box = div()
-            .w(px(36.0))
-            .h(px(36.0))
-            .rounded(px(theme::RADIUS_MD))
-            .bg(theme::color(theme::BG_BADGE))
-            .border_1()
-            .border_color(theme::color(theme::BORDER_SUBTLE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .overflow_hidden()
-            .child(match icon {
-                Some(render_img) => img(render_img).w(px(28.0)).h(px(28.0)).into_any_element(),
-                None => div()
-                    .text_size(px(14.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme::color(theme::ACCENT))
-                    .child(initial_char)
-                    .into_any_element(),
-            });
+        let icon_box = profile_icon_box(icon.as_ref(), &initial_char, 36.0, 28.0, 14.0);
 
         let mut badge_row = div().flex().items_center().gap(px(6.0)).flex_shrink_0();
         for (label, highlight) in badges {
-            badge_row = badge_row.child(
-                div()
-                    .px(px(8.0))
-                    .py(px(3.0))
-                    .rounded(px(99.0))
-                    .bg(theme::color(if highlight {
-                        theme::ACCENT_SUBTLE
-                    } else {
-                        theme::BG_BADGE
-                    }))
-                    .text_size(px(11.0))
-                    .text_color(theme::color(if highlight {
-                        theme::TEXT_PRIMARY
-                    } else {
-                        theme::TEXT_SECONDARY
-                    }))
-                    .child(label),
-            );
+            badge_row = badge_row.child(badge_pill(label, highlight));
         }
 
         let row = div()
@@ -1002,7 +1126,7 @@ impl LauncherApp {
                 })
             });
 
-        self.bind_item_interactions(row, idx, profile.name.clone(), cx)
+        self.bind_item_interactions(row, drag_data, cx)
             .flex()
             .items_center()
             .justify_between()
@@ -1846,6 +1970,44 @@ fn build_profile_badges(profile: &AppProfile, dpi_percent: u32) -> Vec<(String, 
 
 fn parse_clamped_i32(raw: &str, default: i32, min: i32, max: i32) -> i32 {
     raw.trim().parse::<i32>().unwrap_or(default).clamp(min, max)
+}
+
+fn profile_icon_box(
+    icon: Option<&Arc<RenderImage>>,
+    initial_char: &str,
+    box_size: f32,
+    img_size: f32,
+    font_size: f32,
+) -> impl IntoElement {
+    let radius = if box_size >= 50.0 {
+        theme::RADIUS_LG
+    } else {
+        theme::RADIUS_MD
+    };
+    div()
+        .w(px(box_size))
+        .h(px(box_size))
+        .rounded(px(radius))
+        .bg(theme::color(theme::BG_BADGE))
+        .border_1()
+        .border_color(theme::color(theme::BORDER_SUBTLE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .overflow_hidden()
+        .child(match icon {
+            Some(render_img) => img(Arc::clone(render_img))
+                .w(px(img_size))
+                .h(px(img_size))
+                .into_any_element(),
+            None => div()
+                .text_size(px(font_size))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme::color(theme::ACCENT))
+                .child(initial_char.to_string())
+                .into_any_element(),
+        })
 }
 
 fn badge_pill(label: String, highlight: bool) -> impl IntoElement {
