@@ -1,11 +1,11 @@
+use super::runtime::{self, AppRuntime};
 use super::text_input::TextInput;
 use super::theme;
 use crate::model::{AppProfile, ProfileStore};
 use crate::win32::display::DisplayMode;
-use crate::win32::dpi::{DpiOverrideGuard, current_dpi_percent};
+use crate::win32::dpi::current_dpi_percent;
 use crate::win32::icon::extract_icon_image;
-use crate::win32::launch::{LaunchInfo, launch_shell_execute};
-use crate::win32::process;
+use crate::win32::launch::LaunchInfo;
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, ExternalPaths, FocusHandle, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage, SharedString, Window,
@@ -222,14 +222,6 @@ struct ProfileEditor {
     error_message: Option<String>,
 }
 
-enum LaunchEvent {
-    Status(String),
-    Finished {
-        error: Option<String>,
-        restore_error: Option<String>,
-    },
-}
-
 pub struct LauncherApp {
     focus_handle: FocusHandle,
     store: ProfileStore,
@@ -245,6 +237,7 @@ pub struct LauncherApp {
     display_summary: String,
     modal: ModalState,
     context_menu: Option<ContextMenuState>,
+    app_menu_open: bool,
     drop_queue: VecDeque<PathBuf>,
 }
 
@@ -261,6 +254,10 @@ impl LauncherApp {
         let display_summary = DisplayMode::current()
             .map(|m| m.summary())
             .unwrap_or_else(|_| "表示モード取得不可".to_string());
+        let (running, status) = {
+            let rt = cx.global::<AppRuntime>();
+            (rt.is_running(), rt.running_status.clone())
+        };
 
         let mut app = Self {
             focus_handle: cx.focus_handle(),
@@ -270,20 +267,57 @@ impl LauncherApp {
             icon_generation: 0,
             selected,
             view_mode: ViewMode::WideCard,
-            running: false,
-            status: "アプリを選択してください".to_string(),
+            running,
+            status,
             banner,
             dpi_percent,
             display_summary,
             modal: ModalState::None,
             context_menu: None,
+            app_menu_open: false,
             drop_queue: VecDeque::new(),
         };
         app.reload_icons(cx);
         app
     }
 
+    pub fn sync_from_runtime(&mut self, cx: &mut Context<Self>) {
+        let (running, status) = {
+            let rt = cx.global::<AppRuntime>();
+            (rt.is_running(), rt.running_status.clone())
+        };
+        self.running = running;
+        self.status = status;
+        cx.notify();
+    }
+
+    pub fn on_launch_finished(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        self.running = false;
+        self.status = "アプリを選択してください".to_string();
+        self.display_summary = DisplayMode::current()
+            .map(|m| m.summary())
+            .unwrap_or_else(|_| self.display_summary.clone());
+        if let Some(err) = error {
+            self.banner = Some((err, true));
+        }
+        cx.notify();
+    }
+
+    pub fn show_banner(&mut self, message: String, is_error: bool, cx: &mut Context<Self>) {
+        self.banner = Some((message, is_error));
+        cx.notify();
+    }
+
     pub fn allow_window_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let minimize_to_tray = {
+            let rt = cx.global::<AppRuntime>();
+            rt.settings.minimize_to_tray_on_close && rt.tray.is_some()
+        };
+        if minimize_to_tray {
+            self.app_menu_open = false;
+            self.context_menu = None;
+            return true;
+        }
         if self.running {
             self.banner = Some((
                 "起動したアプリを終了してから閉じてください。".to_string(),
@@ -292,6 +326,7 @@ impl LauncherApp {
             cx.notify();
             false
         } else {
+            cx.global_mut::<AppRuntime>().quitting = true;
             true
         }
     }
@@ -665,70 +700,15 @@ impl LauncherApp {
         let Some(profile) = self.profiles.get(selected_idx).cloned() else {
             return;
         };
-        if !Path::new(&profile.path).is_file() {
-            self.banner = Some((
-                "アプリが見つかりません。設定を編集してください。".to_string(),
-                true,
-            ));
+        if let Err(err) = runtime::start_launch(selected_idx, profile, cx) {
+            self.banner = Some((err, true));
             cx.notify();
             return;
         }
-
         self.profiles[selected_idx].last_launched_at =
             Some(crate::win32::current_local_timestamp());
-        self.save_profiles();
-
-        self.running = true;
         self.banner = None;
-        self.status = "起動を準備しています…".to_string();
-        cx.notify();
-
-        let (tx, rx) = std::sync::mpsc::channel::<LaunchEvent>();
-        std::thread::spawn(move || run_launch_sequence(profile, &tx));
-
-        cx.spawn(async move |this, cx| {
-            loop {
-                match rx.try_recv() {
-                    Ok(LaunchEvent::Status(msg)) => {
-                        let _ = this.update(cx, |app, cx| {
-                            app.status = msg;
-                            cx.notify();
-                        });
-                    }
-                    Ok(LaunchEvent::Finished {
-                        error,
-                        restore_error,
-                    }) => {
-                        let _ = this.update(cx, |app, cx| {
-                            app.running = false;
-                            app.status = "アプリを選択してください".to_string();
-                            app.display_summary = DisplayMode::current()
-                                .map(|m| m.summary())
-                                .unwrap_or_else(|_| app.display_summary.clone());
-                            if let Some(err) = error.or(restore_error) {
-                                app.banner = Some((err, true));
-                            }
-                            cx.notify();
-                        });
-                        break;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(80))
-                            .await;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        let _ = this.update(cx, |app, cx| {
-                            app.running = false;
-                            app.status = "アプリを選択してください".to_string();
-                            cx.notify();
-                        });
-                        break;
-                    }
-                }
-            }
-        })
-        .detach();
+        self.sync_from_runtime(cx);
     }
 
     fn render_view_mode_switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -778,9 +758,10 @@ impl LauncherApp {
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu_open = self.app_menu_open;
         div()
             .h(px(36.0))
-            .pl(px(8.0))
+            .pl(px(6.0))
             .pr(px(4.0))
             .bg(theme::color(theme::BG_SURFACE))
             .border_b_1()
@@ -788,6 +769,29 @@ impl LauncherApp {
             .flex()
             .items_center()
             .gap(px(8.0))
+            .child(
+                div()
+                    .id("btn-app-menu")
+                    .w(px(28.0))
+                    .h(px(24.0))
+                    .rounded(px(theme::RADIUS_SM))
+                    .bg(theme::color(if menu_open {
+                        theme::BG_ACTIVE
+                    } else {
+                        theme::BG_SURFACE
+                    }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|h| h.bg(theme::color(theme::BG_HOVER)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.context_menu = None;
+                        this.app_menu_open = !this.app_menu_open;
+                        cx.notify();
+                    }))
+                    .child(icon_hamburger(menu_open)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -1330,6 +1334,106 @@ impl LauncherApp {
             )
     }
 
+    fn render_app_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.app_menu_open {
+            return None;
+        }
+        let minimize_to_tray = cx.global::<AppRuntime>().settings.minimize_to_tray_on_close;
+        let is_running = self.running;
+
+        Some(
+            div()
+                .id("app-menu-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.app_menu_open = false;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, _, cx| {
+                        this.app_menu_open = false;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("app-menu-popup")
+                        .absolute()
+                        .left(px(6.0))
+                        .top(px(38.0))
+                        .w(px(268.0))
+                        .p(px(5.0))
+                        .rounded(px(theme::RADIUS_MD))
+                        .bg(theme::color(theme::BG_CARD))
+                        .border_1()
+                        .border_color(theme::color(theme::BORDER_STRONG))
+                        .shadow_lg()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .id("app-menu-minimize-to-tray")
+                                .px(px(8.0))
+                                .py(px(6.0))
+                                .rounded(px(4.0))
+                                .cursor_pointer()
+                                .hover(|h| h.bg(theme::color(theme::BG_HOVER)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let next = !minimize_to_tray;
+                                    if let Err(err) = runtime::set_minimize_to_tray(next, cx) {
+                                        this.banner = Some((err, true));
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(checkbox_row(
+                                    "chk-minimize-to-tray",
+                                    "ウィンドウ終了時にタスクトレイに収納",
+                                    minimize_to_tray,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .my(px(2.0))
+                                .h(px(1.0))
+                                .bg(theme::color(theme::BORDER_SUBTLE)),
+                        )
+                        .child(
+                            div()
+                                .id("app-menu-quit")
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .rounded(px(4.0))
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.0))
+                                .text_color(theme::color(if is_running {
+                                    theme::TEXT_MUTED
+                                } else {
+                                    theme::TEXT_DANGER
+                                }))
+                                .when(!is_running, |s| {
+                                    s.cursor_pointer()
+                                        .hover(|h| h.bg(theme::color(theme::BG_DANGER_HOVER)))
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.app_menu_open = false;
+                                    runtime::request_quit_app(cx);
+                                }))
+                                .child("アプリを終了"),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_context_menu(
         &self,
         viewport_width: f32,
@@ -1860,7 +1964,10 @@ impl Render for LauncherApp {
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    if this.context_menu.is_some() {
+                    if this.app_menu_open {
+                        this.app_menu_open = false;
+                        cx.notify();
+                    } else if this.context_menu.is_some() {
                         this.context_menu = None;
                         cx.notify();
                     } else if !matches!(this.modal, ModalState::None) {
@@ -1916,6 +2023,10 @@ impl Render for LauncherApp {
             .child(self.render_list(viewport_width, cx))
             .child(self.render_footer(cx));
 
+        if let Some(menu) = self.render_app_menu(cx) {
+            root = root.child(menu);
+        }
+
         if let Some(menu) = self.render_context_menu(viewport_width, viewport_height, cx) {
             root = root.child(menu);
         }
@@ -1928,88 +2039,7 @@ impl Render for LauncherApp {
     }
 }
 
-fn run_launch_sequence(profile: AppProfile, tx: &std::sync::mpsc::Sender<LaunchEvent>) {
-    let launch_info = LaunchInfo::resolve(&profile.path, &profile.arguments);
-    let changes_display_mode = profile.change_resolution || profile.change_refresh_rate;
-    let original = match DisplayMode::current() {
-        Ok(mode) => mode,
-        Err(err) => {
-            let _ = tx.send(LaunchEvent::Finished {
-                error: Some(err),
-                restore_error: None,
-            });
-            return;
-        }
-    };
-
-    let mut dpi_guard: Option<DpiOverrideGuard> = None;
-    let mut run_error: Option<String> = None;
-
-    let result: Result<(), String> = (|| {
-        if changes_display_mode {
-            let _ = tx.send(LaunchEvent::Status(
-                "表示モードを切り替えています…".to_string(),
-            ));
-            DisplayMode::change_to(
-                if profile.change_resolution {
-                    profile.width
-                } else {
-                    0
-                },
-                if profile.change_resolution {
-                    profile.height
-                } else {
-                    0
-                },
-                if profile.change_refresh_rate {
-                    profile.refresh_rate
-                } else {
-                    0
-                },
-            )?;
-        }
-
-        if profile.ignore_dpi_scaling {
-            dpi_guard = Some(DpiOverrideGuard::apply_ignore_scaling(
-                &launch_info.target_path,
-            )?);
-        }
-
-        let existing_pids = process::capture_pids(&launch_info.target_path);
-        let launched = launch_shell_execute(&launch_info)?;
-        let _ = tx.send(LaunchEvent::Status(format!("{} を実行中", profile.name)));
-        process::wait_for_target(&launch_info.target_path, &existing_pids, launched);
-        Ok(())
-    })();
-
-    if let Err(err) = result {
-        run_error = Some(err);
-    }
-
-    if let Some(mut guard) = dpi_guard {
-        guard.restore();
-    }
-
-    let mut restore_error = None;
-    if changes_display_mode {
-        let _ = tx.send(LaunchEvent::Status(
-            "元の表示モードへ戻しています…".to_string(),
-        ));
-        if profile.restore_delay_ms > 0 {
-            std::thread::sleep(Duration::from_millis(profile.restore_delay_ms as u64));
-        }
-        if let Err(err) = original.restore() {
-            restore_error = Some(err);
-        }
-    }
-
-    let _ = tx.send(LaunchEvent::Finished {
-        error: run_error,
-        restore_error,
-    });
-}
-
-fn load_icons_for_profiles(profiles: &[AppProfile]) -> Vec<Option<Arc<RenderImage>>> {
+pub(crate) fn load_icons_for_profiles(profiles: &[AppProfile]) -> Vec<Option<Arc<RenderImage>>> {
     profiles
         .iter()
         .map(|p| {
@@ -2216,6 +2246,21 @@ fn icon_slim_list(active: bool) -> impl IntoElement {
         .child(div().w(px(13.0)).h(px(2.0)).rounded(px(1.0)).bg(c))
         .child(div().w(px(13.0)).h(px(2.0)).rounded(px(1.0)).bg(c))
         .child(div().w(px(13.0)).h(px(2.0)).rounded(px(1.0)).bg(c))
+}
+
+fn icon_hamburger(active: bool) -> impl IntoElement {
+    let c = theme::color(if active {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_SECONDARY
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .child(div().w(px(14.0)).h(px(1.5)).rounded(px(1.0)).bg(c))
+        .child(div().w(px(14.0)).h(px(1.5)).rounded(px(1.0)).bg(c))
+        .child(div().w(px(14.0)).h(px(1.5)).rounded(px(1.0)).bg(c))
 }
 
 fn context_menu_item(
