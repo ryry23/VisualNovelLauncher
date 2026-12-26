@@ -4,8 +4,8 @@
 
 ## 参照先（SSOT）
 
-- 仕様の正本は `docs/`：入口 [SPEC.md](docs/SPEC.md)、構成 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、検証 [TESTING.md](docs/TESTING.md)、計画 [plans/README.md](docs/plans/README.md)。
-- 編集ルールは `.agents/rules/`（`csharp.md`、`docs.md`）、検証・リリース手順は `vnl-verify`、Win32 表示切替・DPI・ショートカット・プロセス監視の安全仕様は `win32-display-and-dpi`（`.agents/skills/`）。
+- 仕様の正本は `docs/`：入口 [SPEC.md](docs/SPEC.md)、用語 [GLOSSARY.md](docs/GLOSSARY.md)、構成 [ARCHITECTURE.md](docs/ARCHITECTURE.md)、検証 [TESTING.md](docs/TESTING.md)、計画 [plans/README.md](docs/plans/README.md)。
+- 編集ルールは `.agents/rules/`（`rust.md`、`docs.md`）、検証・リリース手順は `vnl-verify`、Win32 表示切替・DPI・ショートカット・プロセス監視の安全仕様は `win32-display-and-dpi`（`.agents/skills/`）。
 - 大きい文書やソースは必要な節だけ読み、着手時の読み取り確認やファイル読み込みは並列・1 コマンドにまとめる。
 
 ## 着手・ブランチ判断
@@ -24,15 +24,16 @@
 
 ## 編集・ドキュメント更新
 
-- 操作・表示仕様・`profiles.json` の保存形式が変わる実装では `docs/SPEC.md`（および利用者向けに影響がある場合は `README.md`）を更新する。
+- 操作・表示仕様・`profiles.json` / `settings.json` の保存形式が変わる実装では `docs/SPEC.md`（および利用者向けに影響がある場合は `README.md`）を更新する。
 - 型構成や責務が変わる実装では `docs/ARCHITECTURE.md` を更新する。
+- 用語・命名が変わる実装では `docs/GLOSSARY.md` を更新する。
 - 仕様と矛盾する場合は実装を止めて相談する。
 
 ## 検証・コミット・PR
 
 - 検証コマンド・範囲・未検証項目の扱いは `vnl-verify` と [docs/TESTING.md](docs/TESTING.md) に従う（ゲートはコード＝`./verify.ps1 -Scope Code`、文書のみ＝`./verify.ps1 -Scope Docs`、リリース前＝`./verify.ps1 -Scope All`）。
-- 1 コミット＝機能・関心単位とする（Conventional Commits 形式：`feat:` / `fix:` / `docs:` / `ci:` / `chore:` 等）。差分確認済み（未コミット変更の巻き込みなし、`.agents/rules/` 違反なし、必要な `docs/SPEC.md` / `docs/ARCHITECTURE.md` 更新済み）かつ上記検証成功のときだけコミットする。
-- ローカル環境に `.NET 8 SDK` が未導入で C# ビルド検証を実行できない場合は、未検証であることを明示して確認・報告する（GitHub Actions の `build.yml` で検証する）。
+- 1 コミット＝機能・関心単位とする（Conventional Commits 形式：`feat:` / `fix:` / `docs:` / `ci:` / `chore:` 等）。差分確認済み（未コミット変更の巻き込みなし、`.agents/rules/` 違反なし、必要な `docs/SPEC.md` / `docs/ARCHITECTURE.md` / `docs/GLOSSARY.md` 更新済み）かつ上記検証成功のときだけコミットする。
+- ローカル環境に Rust ツールチェーン（`toolchain/`）が未導入でビルド検証を実行できない場合は、未検証であることを明示して確認・報告する（GitHub Actions の `build.yml` で検証する）。
 - コミット対象を 1 目的に分けられない場合や、検証失敗時はコミットせず理由と差分を報告する。
 - ユーザーがローカル作業のみと指定した場合を除き、作業ブランチでコミットに成功したら `push` する。open な PR が無ければ `gh pr create` で PR を作り、あれば `push` のみ行う。`push` または PR 作成に失敗（未認証等を含む）したら止めて報告する。
 - 完了報告には次の項目を含める：

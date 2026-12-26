@@ -8,35 +8,33 @@ description: >-
 
 # Win32 Display, DPI, Shortcut & Process Safety Guide
 
-`Program.cs` の低レイヤー Windows 連携処理を変更する際に守るべき設計仕様と注意点。
+`crates/vnl-platform-windows/` の低レイヤー Windows 連携処理を変更する際に守るべき設計仕様と注意点。
 
-## 1. DisplayMode (`user32.dll`)
+## 1. Display (`display.rs` / `WindowsDisplayAdapter`)
 
-- `EnumDisplaySettings(null, -1, ref mode)` (`ENUM_CURRENT_SETTINGS = -1`) で現在の `DevMode` を取得してから切り替える。
-- `DevMode` は `CharSet.Ansi` の固定レイアウト構造体。フィールド順序や `SizeConst = 32` を変更すると P/Invoke が破損するため変更しない。
-- `Fields` ビットマスク:
-  - `0x00080000` (`DM_PELSWIDTH`) + `0x00100000` (`DM_PELSHEIGHT`): 解像度変更時のみ設定
-  - `0x00400000` (`DM_DISPLAYFREQUENCY`): リフレッシュレート変更時のみ設定
-- 復帰時は `MainForm.LaunchSelectedAsync` の `finally` 内で `RestoreDelayMs` 待機後に `DisplayMode.Restore(original)` を必ず呼ぶ。
+- `EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut mode)` で現在の `DEVMODEW` を取得し、`dmSize` を `size_of::<DEVMODEW>() as u16` に初期化する。
+- `dmFields` ビットマスク：
+  - `DM_PELSWIDTH | DM_PELSHEIGHT`：解像度変更時のみ設定
+  - `DM_DISPLAYFREQUENCY`：リフレッシュレート変更時のみ設定
+- 復元は `WindowsDisplayRestoreGuard`（`RestoreGuard` + `Drop`）で必ず実行する。
 
-## 2. DpiCompatibility & DpiScaling
+## 2. DPI Override (`dpi.rs` / `WindowsDpiAdapter`)
 
-- `DpiScaling.CurrentPercent`: `GetDpiForSystem()` を `96.0` で割ってパーセント換算（失敗時 `100`）。
-- `DpiCompatibility.ApplyIgnoreScaling(targetPath)`:
-  - `HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers` に対して `targetPath` の値へ `HIGHDPIAWARE` を一時付与する。
-  - 既存値 (`previousValue`) を `OverrideState` に保持し、`finally` 内の `Restore()` で元に戻す（元が `null` なら値ごと削除）。
+- `current_dpi_percent()`: `GetDpiForSystem()` を `96.0` で割ってパーセント換算（0 の場合は `100`）。
+- `DpiOverrideGuard::apply_ignore_scaling(target_path)`:
+  - `HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers` の `target_path` 値へ `HIGHDPIAWARE` を一時付与する。
+  - 既存値（`previous_value: Option<String>`）を保持し、`RestoreGuard::restore(&mut self) -> Result<(), String>` / `Drop` で必ず復元する（元が `None` なら値ごと削除）。
   - レジストリにゴミを残さないことが最重要。
 
-## 3. LaunchInfo / ShortcutInfo / CommandLineArguments
+## 3. Target Resolution (`target_resolver.rs`, `shortcut.rs`, `cmdline.rs`)
 
-- `.lnk` が指定された場合、`ShortcutInfo.Read` が `WScript.Shell` COM 経由で `TargetPath` / `Arguments` / `WorkingDirectory` を読み取る。
-  - COM オブジェクトは `finally` で `Marshal.FinalReleaseComObject` により確実に解放する。
-- ラッパー経由のショートカット（引数内に別の `.exe` パスを含むケース）に対応するため、`LaunchInfo.FindExecutableArgument` が `CommandLineArguments.Parse`（`shell32.dll` `CommandLineToArgvW`）で引数を解析し、存在する `.exe` を `TargetPath` として優先採用する。
-  - `CommandLineToArgvW` の戻りポインタは `finally` で必ず `LocalFree` する。
+- `WindowsTargetResolverAdapter`（`TargetResolverPort` 実装）が `.exe` / `.lnk` から `LaunchTarget`（`launch_path` / `target_path` / `arguments` / `working_directory` / `icon_path`）を解決する。
+- `.lnk` は `IShellLinkW` / `IPersistFile` COM（`ComGuard` で `CoUninitialize`）で読み取る。
+- 前駆プロセス経由のショートカット（引数内に別の `.exe` を含むケース）では `cmdline::parse_arguments`（`CommandLineToArgvW` + `LocalFreeGuard`）で解析し、実在する `.exe` を監視対象（`target_path`）として優先採用する。
 
-## 4. ProcessMonitor
+## 4. Process Launch & Monitoring (`process.rs` / `WindowsProcessAdapter`)
 
-- 起動直前に `CapturePids(launchInfo.TargetPath)` で既に起動済みの同一実行ファイル PID を記録する。
-- `WaitForTargetAsync` は新規出現した `TargetPath` プロセスを 250ms ポーリングで検出し、`WaitForExitAsync()` で終了を待つ。
-- ランチャープロセス自身が終了しても対象プロセスが見つからない場合は、10 秒間の猶予後に終了扱いとする。
-- `Process.GetProcesses()` で取得した全 `Process` インスタンス（不一致・アクセス拒否例外時を含む）を漏れなく `Dispose()` する。
+- 起動前に `capture_pids(target_path)` で既存 PID を記録する。
+- `ShellExecuteExW`（`SEE_MASK_NOCLOSEPROCESS`）で起動ファイル（`launch_path`）を起動し、新規出現した監視対象（`target_path`）プロセスを `250ms` ポーリングで検出して終了待機する。
+- 前駆プロセスが終了しても監視対象が見つからない場合は、`10` 秒間の猶予後に終了扱いとする（`vnl-app::launcher`）。
+- `ProcessHandle`（`Drop` で `CloseHandle`）でハンドルを確実に解放する。
