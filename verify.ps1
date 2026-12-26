@@ -133,8 +133,8 @@ try {
         }
         $cargo = (Get-Command cargo).Source
         Invoke-Check 'cargo-fmt' $cargo @('fmt', '--all', '--', '--check')
-        Invoke-Check 'cargo-clippy' $cargo @('clippy', '--all-targets', '--locked', '--', '-D', 'warnings')
-        Invoke-Check 'cargo-test' $cargo @('test', '--locked')
+        Invoke-Check 'cargo-clippy' $cargo @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
+        Invoke-Check 'cargo-test' $cargo @('test', '--workspace', '--locked')
         if ($willPublish) {
             $publishOut = Join-Path $logDir 'publish'
             $shell = (Get-Process -Id $PID).Path

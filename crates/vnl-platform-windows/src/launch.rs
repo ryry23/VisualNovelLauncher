@@ -4,22 +4,17 @@ use super::shortcut::ShortcutInfo;
 use super::to_wide_null;
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
+use vnl_app::TargetResolverPort;
+use vnl_domain::LaunchTarget;
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::PCWSTR;
 
-#[derive(Debug, Clone)]
-pub struct LaunchInfo {
-    pub launch_path: String,
-    pub target_path: String,
-    pub arguments: String,
-    pub working_directory: String,
-    pub icon_path: String,
-}
+pub struct WindowsTargetResolver;
 
-impl LaunchInfo {
-    pub fn resolve(path: &str, additional_arguments: &str) -> Self {
-        let full_path = normalize_full_path(Path::new(path));
+impl TargetResolverPort for WindowsTargetResolver {
+    fn resolve(&self, entry_path: &str, additional_arguments: &str) -> LaunchTarget {
+        let full_path = normalize_full_path(Path::new(entry_path));
         let full_str = full_path.to_string_lossy().into_owned();
         let default_dir = full_path
             .parent()
@@ -32,7 +27,7 @@ impl LaunchInfo {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
 
         if !is_lnk {
-            return Self {
+            return LaunchTarget {
                 launch_path: full_str.clone(),
                 target_path: full_str.clone(),
                 arguments: additional_arguments.to_string(),
@@ -62,7 +57,7 @@ impl LaunchInfo {
                 shortcut.target_path.clone()
             };
 
-            return Self {
+            return LaunchTarget {
                 launch_path: shortcut.target_path,
                 target_path,
                 arguments: join_arguments(&shortcut.arguments, additional_arguments),
@@ -71,7 +66,7 @@ impl LaunchInfo {
             };
         }
 
-        Self {
+        LaunchTarget {
             launch_path: full_str.clone(),
             target_path: full_str.clone(),
             arguments: additional_arguments.to_string(),
@@ -79,20 +74,12 @@ impl LaunchInfo {
             icon_path: full_str,
         }
     }
-
-    pub fn default_display_name(&self) -> String {
-        Path::new(&self.target_path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_string()
-    }
 }
 
-pub fn launch_shell_execute(info: &LaunchInfo) -> Result<Option<ProcessHandle>, String> {
-    let file = to_wide_null(&info.launch_path);
-    let params = to_wide_null(&info.arguments);
-    let dir = to_wide_null(&info.working_directory);
+pub(crate) fn launch_shell_execute(target: &LaunchTarget) -> Result<Option<ProcessHandle>, String> {
+    let file = to_wide_null(&target.launch_path);
+    let params = to_wide_null(&target.arguments);
+    let dir = to_wide_null(&target.working_directory);
     let verb = to_wide_null("open");
 
     let mut exec_info = SHELLEXECUTEINFOW {
@@ -100,12 +87,12 @@ pub fn launch_shell_execute(info: &LaunchInfo) -> Result<Option<ProcessHandle>, 
         fMask: SEE_MASK_NOCLOSEPROCESS,
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(file.as_ptr()),
-        lpParameters: if info.arguments.is_empty() {
+        lpParameters: if target.arguments.is_empty() {
             PCWSTR::null()
         } else {
             PCWSTR(params.as_ptr())
         },
-        lpDirectory: if info.working_directory.is_empty() {
+        lpDirectory: if target.working_directory.is_empty() {
             PCWSTR::null()
         } else {
             PCWSTR(dir.as_ptr())

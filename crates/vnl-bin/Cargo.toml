@@ -1,0 +1,20 @@
+[package]
+name = "vnl-bin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "VisualNovelLauncher"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui = { workspace = true }
+gpui_platform = { workspace = true }
+vnl-app = { workspace = true }
+vnl-platform-windows = { workspace = true }
+vnl-storage-json = { workspace = true }
+vnl-ui = { workspace = true }

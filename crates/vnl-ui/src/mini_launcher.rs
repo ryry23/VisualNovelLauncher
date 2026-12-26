@@ -1,15 +1,15 @@
-use crate::model::AppProfile;
-use crate::ui::app::load_icons_for_profiles;
-use crate::ui::runtime::{
+use crate::components::widgets::load_render_icons_for_profiles;
+use crate::runtime::{
     self, AppRuntime, close_mini_launcher, open_or_focus_main_window, request_quit_app,
 };
-use crate::ui::theme;
+use crate::theme;
 use gpui::{
     Context, FocusHandle, IntoElement, KeyDownEvent, Render, RenderImage, Window, div, img,
     prelude::*, px, rgba,
 };
 use std::sync::Arc;
 use std::time::Duration;
+use vnl_domain::AppProfile;
 
 pub struct MiniLauncherApp {
     focus_handle: FocusHandle,
@@ -53,9 +53,10 @@ impl MiniLauncherApp {
             return;
         }
         let profiles = self.profiles.clone();
+        let services = Arc::clone(&cx.global::<AppRuntime>().services);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let icons = load_icons_for_profiles(&profiles);
+            let icons = load_render_icons_for_profiles(&services, &profiles);
             let _ = tx.send(icons);
         });
         cx.spawn(async move |this, cx| {
@@ -85,7 +86,7 @@ impl MiniLauncherApp {
             return;
         };
         match runtime::start_launch(idx, profile, cx) {
-            Ok(()) => {
+            Ok(_) => {
                 close_mini_launcher(cx);
             }
             Err(err) => {
@@ -99,7 +100,7 @@ impl MiniLauncherApp {
 impl Render for MiniLauncherApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_running = cx.global::<AppRuntime>().is_running();
-        let running_name = cx.global::<AppRuntime>().running_game.clone();
+        let running_name = cx.global::<AppRuntime>().running_profile_name();
 
         let (right_header_text, right_header_color) = if let Some(name) = running_name {
             (format!("{name} 実行中"), theme::TEXT_WARNING)
@@ -215,7 +216,6 @@ impl Render for MiniLauncherApp {
                     close_mini_launcher(cx);
                 }
             }))
-            // Header: "クイック起動" + Top-Right hover settings summary
             .child(
                 div()
                     .h(px(34.0))
@@ -257,55 +257,53 @@ impl Render for MiniLauncherApp {
             );
         }
 
-        root.child(list)
-            // Footer: "ランチャーを開く" & "終了"
-            .child(
-                div()
-                    .h(px(34.0))
-                    .px(px(8.0))
-                    .bg(rgba(0x14171cc8))
-                    .border_t_1()
-                    .border_color(rgba(0xffffff14))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .id("mini-open-launcher")
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(4.0))
-                            .text_size(px(11.0))
-                            .text_color(theme::color(theme::TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .hover(|h| h.bg(theme::color(theme::BG_HOVER)))
-                            .on_click(cx.listener(|_this, _, _, cx| {
-                                close_mini_launcher(cx);
-                                open_or_focus_main_window(cx);
-                            }))
-                            .child("ランチャーを開く"),
-                    )
-                    .child(
-                        div()
-                            .id("mini-quit-app")
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(4.0))
-                            .text_size(px(11.0))
-                            .text_color(theme::color(if is_running {
-                                theme::TEXT_MUTED
-                            } else {
-                                theme::TEXT_DANGER
-                            }))
-                            .when(!is_running, |s| {
-                                s.cursor_pointer()
-                                    .hover(|h| h.bg(theme::color(theme::BG_DANGER_HOVER)))
-                            })
-                            .on_click(cx.listener(|_this, _, _, cx| {
-                                request_quit_app(cx);
-                            }))
-                            .child("終了"),
-                    ),
-            )
+        root.child(list).child(
+            div()
+                .h(px(34.0))
+                .px(px(8.0))
+                .bg(rgba(0x14171cc8))
+                .border_t_1()
+                .border_color(rgba(0xffffff14))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .id("mini-open-launcher")
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(theme::color(theme::TEXT_SECONDARY))
+                        .cursor_pointer()
+                        .hover(|h| h.bg(theme::color(theme::BG_HOVER)))
+                        .on_click(cx.listener(|_this, _, _, cx| {
+                            close_mini_launcher(cx);
+                            open_or_focus_main_window(cx);
+                        }))
+                        .child("ランチャーを開く"),
+                )
+                .child(
+                    div()
+                        .id("mini-quit-app")
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(theme::color(if is_running {
+                            theme::TEXT_MUTED
+                        } else {
+                            theme::TEXT_DANGER
+                        }))
+                        .when(!is_running, |s| {
+                            s.cursor_pointer()
+                                .hover(|h| h.bg(theme::color(theme::BG_DANGER_HOVER)))
+                        })
+                        .on_click(cx.listener(|_this, _, _, cx| {
+                            request_quit_app(cx);
+                        }))
+                        .child("終了"),
+                ),
+        )
     }
 }

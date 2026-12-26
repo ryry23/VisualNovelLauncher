@@ -1,0 +1,13 @@
+[package]
+name = "vnl-storage-json"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+vnl-app = { workspace = true }
+vnl-domain = { workspace = true }

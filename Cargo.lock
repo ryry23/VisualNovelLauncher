@@ -4944,17 +4944,59 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "visual-novel-launcher"
+name = "vnl-app"
+version = "0.1.0"
+dependencies = [
+ "vnl-domain",
+]
+
+[[package]]
+name = "vnl-bin"
 version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "vnl-app",
+ "vnl-platform-windows",
+ "vnl-storage-json",
+ "vnl-ui",
+]
+
+[[package]]
+name = "vnl-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "vnl-platform-windows"
+version = "0.1.0"
+dependencies = [
+ "vnl-app",
+ "vnl-domain",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "vnl-storage-json"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "vnl-app",
+ "vnl-domain",
+]
+
+[[package]]
+name = "vnl-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
  "image",
  "rfd",
- "serde",
- "serde_json",
  "smallvec",
- "windows 0.61.3",
+ "vnl-app",
+ "vnl-domain",
 ]
 
 [[package]]

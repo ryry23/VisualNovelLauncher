@@ -1,7 +1,9 @@
-use crate::win32::dpi::current_dpi_percent;
-use crate::win32::to_wide_null;
+use crate::dpi::current_dpi_percent;
+use crate::to_wide_null;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
+use vnl_app::{TrayHandlePort, TrayPort};
+use vnl_domain::{ScreenRect, TrayEvent, TrayWorkArea};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateBitmap, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO,
@@ -33,66 +35,34 @@ const HOVER_OPEN_DELAY_MS: u32 = 140;
 const MENU_ID_OPEN_LAUNCHER: usize = 1001;
 const MENU_ID_QUIT_APP: usize = 1002;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScreenRect {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
+pub struct WindowsTrayAdapter;
 
-impl ScreenRect {
-    pub fn contains(self, x: i32, y: i32) -> bool {
-        x >= self.left && x <= self.right && y >= self.top && y <= self.bottom
+impl TrayPort for WindowsTrayAdapter {
+    fn start(
+        &self,
+        initially_visible: bool,
+    ) -> Result<(Box<dyn TrayHandlePort>, Receiver<TrayEvent>), String> {
+        let (handle, rx) = TrayHandle::start(initially_visible)?;
+        Ok((Box::new(handle), rx))
     }
 
-    pub fn expanded(self, pad: i32) -> Self {
-        Self {
-            left: self.left - pad,
-            top: self.top - pad,
-            right: self.right + pad,
-            bottom: self.bottom + pad,
-        }
+    fn cursor_pos(&self) -> Option<(i32, i32)> {
+        cursor_pos()
     }
 
-    pub fn center_x(self) -> i32 {
-        self.left + (self.right - self.left) / 2
+    fn work_area_for_point(&self, x: i32, y: i32) -> TrayWorkArea {
+        work_area_for_point(x, y)
     }
 }
 
-pub fn cursor_pos() -> Option<(i32, i32)> {
+fn cursor_pos() -> Option<(i32, i32)> {
     let mut pt = POINT::default();
     // SAFETY: `GetCursorPos` writes the current screen cursor coordinates into `pt`.
     unsafe { GetCursorPos(&mut pt).ok()? };
     Some((pt.x, pt.y))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrayEvent {
-    Hover {
-        cursor_x: i32,
-        cursor_y: i32,
-        icon_rect: ScreenRect,
-    },
-    LeftClick {
-        cursor_x: i32,
-        cursor_y: i32,
-        icon_rect: ScreenRect,
-    },
-    OpenLauncher,
-    Quit,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct TrayWorkArea {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-    pub dpi_scale: f32,
-}
-
-pub fn work_area_for_point(x: i32, y: i32) -> TrayWorkArea {
+fn work_area_for_point(x: i32, y: i32) -> TrayWorkArea {
     let pt = POINT { x, y };
     // SAFETY: `MonitorFromPoint` accepts a value `POINT` and returns a monitor handle (or null).
     let hmon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
@@ -134,13 +104,13 @@ pub fn work_area_for_point(x: i32, y: i32) -> TrayWorkArea {
     }
 }
 
-pub struct TrayHandle {
+struct TrayHandle {
     hwnd_raw: isize,
     thread: Option<JoinHandle<()>>,
 }
 
 impl TrayHandle {
-    pub fn start(initially_visible: bool) -> Result<(Self, Receiver<TrayEvent>), String> {
+    fn start(initially_visible: bool) -> Result<(Self, Receiver<TrayEvent>), String> {
         let (event_tx, event_rx) = mpsc::channel::<TrayEvent>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, String>>();
 
@@ -161,8 +131,10 @@ impl TrayHandle {
             event_rx,
         ))
     }
+}
 
-    pub fn set_visible(&self, visible: bool) {
+impl TrayHandlePort for TrayHandle {
+    fn set_visible(&self, visible: bool) {
         if self.hwnd_raw == 0 {
             return;
         }
