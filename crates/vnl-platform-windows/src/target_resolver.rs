@@ -1,18 +1,12 @@
 use super::cmdline::parse_arguments;
-use super::process::ProcessHandle;
 use super::shortcut::ShortcutInfo;
-use super::to_wide_null;
-use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use vnl_app::TargetResolverPort;
 use vnl_domain::LaunchTarget;
-use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::PCWSTR;
 
-pub struct WindowsTargetResolver;
+pub struct WindowsTargetResolverAdapter;
 
-impl TargetResolverPort for WindowsTargetResolver {
+impl TargetResolverPort for WindowsTargetResolverAdapter {
     fn resolve(&self, entry_path: &str, additional_arguments: &str) -> LaunchTarget {
         let full_path = normalize_full_path(Path::new(entry_path));
         let full_str = full_path.to_string_lossy().into_owned();
@@ -74,38 +68,6 @@ impl TargetResolverPort for WindowsTargetResolver {
             icon_path: full_str,
         }
     }
-}
-
-pub(crate) fn launch_shell_execute(target: &LaunchTarget) -> Result<Option<ProcessHandle>, String> {
-    let file = to_wide_null(&target.launch_path);
-    let params = to_wide_null(&target.arguments);
-    let dir = to_wide_null(&target.working_directory);
-    let verb = to_wide_null("open");
-
-    let mut exec_info = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
-        lpVerb: PCWSTR(verb.as_ptr()),
-        lpFile: PCWSTR(file.as_ptr()),
-        lpParameters: if target.arguments.is_empty() {
-            PCWSTR::null()
-        } else {
-            PCWSTR(params.as_ptr())
-        },
-        lpDirectory: if target.working_directory.is_empty() {
-            PCWSTR::null()
-        } else {
-            PCWSTR(dir.as_ptr())
-        },
-        nShow: SW_SHOWNORMAL.0,
-        ..Default::default()
-    };
-
-    // SAFETY: All wide string buffers live across the `ShellExecuteExW` call and `cbSize` is set.
-    unsafe { ShellExecuteExW(&mut exec_info) }
-        .map_err(|err| format!("プロセスを開始できませんでした: {err}"))?;
-
-    Ok(ProcessHandle::from_raw(exec_info.hProcess))
 }
 
 pub(crate) fn normalize_full_path(path: &Path) -> PathBuf {

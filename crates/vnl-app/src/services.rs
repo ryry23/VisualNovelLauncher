@@ -4,7 +4,7 @@ use crate::ports::{
     TrayPort,
 };
 use std::sync::Arc;
-use vnl_domain::{AppProfile, RawIcon, mark_profile_launched};
+use vnl_domain::{Profile, RawIcon, mark_profile_launched};
 
 pub struct AppServices {
     pub capabilities: PlatformCapabilities,
@@ -29,7 +29,7 @@ impl AppServices {
         timestamp
     }
 
-    pub fn load_raw_icons_for_profiles(&self, profiles: &[AppProfile]) -> Vec<Option<RawIcon>> {
+    pub fn load_raw_icons_for_profiles(&self, profiles: &[Profile]) -> Vec<Option<RawIcon>> {
         profiles
             .iter()
             .map(|p| {

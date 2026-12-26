@@ -1,6 +1,6 @@
 # Visual Novel Launcher アーキテクチャ
 
-[現行仕様](SPEC.md) · [検証手順](TESTING.md) · [計画](plans/README.md)
+[現行仕様](SPEC.md) · [用語集](GLOSSARY.md) · [検証手順](TESTING.md) · [計画](plans/README.md)
 
 軽量ヘキサゴナル（Ports & Adapters）＋ 状態機械（`LaunchState`）＋ Cargo workspace 分割を採用し、依存の向きを外から内への一方向に制限している。
 
@@ -13,7 +13,7 @@ crates/
   vnl-domain/                    # 純粋ドメイン・型・不変条件・状態機械（OS / UI 依存なし）
     src/
       lib.rs
-      profile.rs                 # AppProfile / AppSettings・並替・バリデーション・サマリー
+      profile.rs                 # Profile / AppSettings・並替・バリデーション・サマリー
       display.rs                 # DisplayMode / DisplayModeRequest
       launch.rs                  # LaunchTarget / LaunchState 状態機械
       icon.rs                    # OS 非依存 RawIcon
@@ -27,7 +27,7 @@ crates/
       launcher.rs                # 起動シーケンス（復元順序保証・前駆プロセス 10 秒猶予・Fake Port テスト）
   vnl-storage-json/              # profiles.json / settings.json 永続化（PascalCase 後方互換）
     src/
-      lib.rs                     # JsonStorage（StoragePort 実装・互換テスト）
+      lib.rs                     # JsonStorageAdapter（StoragePort 実装・互換テスト）
   vnl-platform-windows/          # Win32 アダプタ（gpui 非依存）
     src/
       lib.rs                     # windows_capabilities・UTF-16 変換ヘルパー
@@ -36,8 +36,8 @@ crates/
       dpi.rs                     # GetDpiForSystem / AppCompatFlags\Layers 一時適用と Drop 復元（DpiPort）
       shortcut.rs                # IShellLinkW / IPersistFile COM による .lnk 解決
       cmdline.rs                 # CommandLineToArgvW 引数分割と LocalFree 解放
-      launch.rs                  # 起動対象解決（TargetResolverPort）・ShellExecuteExW 起動
-      process.rs                 # ToolHelp スナップショット・PID 監視・終了待機（ProcessPort）
+      target_resolver.rs         # 登録ファイル解決（TargetResolverPort）
+      process.rs                 # ShellExecuteExW 起動・ToolHelp スナップショット・PID 監視・終了待機（ProcessPort）
       icon.rs                    # SHGetFileInfoW / GetDIBits によるアイコン抽出（IconPort）
       tray.rs                    # Shell_NotifyIconW 常駐・右クリックメニュー・作業領域取得（TrayPort）
   vnl-ui/                        # GPUI 共通 UI（windows 非依存）
@@ -53,7 +53,7 @@ crates/
         widgets.rs               # RenderImage 変換・バッジ・共通ボタン/チェックボックス
         header.rs                # コンパクトヘッダー・表示切替・ウィンドウ操作
         footer.rs                # スリムフッター・DPI/表示情報・起動ボタン
-        profile_card.rs          # 横長カード／正方形カード／1 列リスト・ドラッグプレビュー
+        profile_card.rs          # 横長カード／正方形カード／リスト・ドラッグプレビュー
         context_menu.rs          # 右クリックメニュー・左上ハンバーガーメニュー
         modal_profile.rs         # 追加／編集モーダル
         modal_confirm.rs         # 削除確認モーダル
@@ -87,7 +87,7 @@ flowchart LR
 
 | クレート | 主な責務 | 内部依存 | 禁止する外部依存 |
 | --- | --- | --- | --- |
-| `vnl-domain` | `AppProfile` / `AppSettings` / `DisplayMode` / `LaunchState` / バリデーション / 並び替え | なし | `gpui`, `windows`, `rfd` |
+| `vnl-domain` | `Profile` / `AppSettings` / `DisplayMode` / `LaunchState` / バリデーション / 並び替え | なし | `gpui`, `windows`, `rfd` |
 | `vnl-app` | Port 定義、`PlatformCapabilities`、`AppServices`、起動オーケストレーション | `vnl-domain` | `gpui`, `windows`, `rfd` |
 | `vnl-storage-json` | `StoragePort` の JSON 実装（PascalCase 互換・BOM 対応） | `vnl-domain`, `vnl-app` | `gpui`, `windows` |
 | `vnl-platform-windows` | Win32 各 Port 実装（表示切替・DPI・ショートカット・プロセス・アイコン・トレイ・時計） | `vnl-domain`, `vnl-app` | `gpui` |
@@ -99,9 +99,9 @@ flowchart LR
 ```text
 LauncherApp::launch_selected / MiniLauncherApp::launch_at
   └─ vnl_ui::runtime::start_launch ──▶ vnl_app::run_launch_sequence (worker thread)
-       ├─ TargetResolverPort::resolve (WindowsTargetResolver)
-       ├─ DisplayPort::apply ──▶ DisplayRestoreGuard (Drop / restore で必ず復帰)
+       ├─ TargetResolverPort::resolve (WindowsTargetResolverAdapter)
+       ├─ DisplayPort::apply ──▶ RestoreGuard (Drop / restore で必ず復元)
        ├─ DpiPort::apply_ignore_scaling ──▶ RestoreGuard (Drop / restore で必ず復元)
        ├─ ProcessPort::capture_pids / launch / find_new_pid / wait_for_pid_exit
-       └─ 復元順序: DPI 復元 → RestoreDelayMs 待機 (ClockPort::sleep) → 表示モード復帰
+       └─ 復元順序: DPI 復元 → RestoreDelayMs 待機 (ClockPort::sleep) → 表示モード復元
 ```

@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 use vnl_app::StoragePort;
-use vnl_domain::{AppProfile, AppSettings};
+use vnl_domain::{AppSettings, Profile};
 
-pub struct JsonStorage {
+pub struct JsonStorageAdapter {
     profiles_path: PathBuf,
     settings_path: PathBuf,
 }
 
-impl JsonStorage {
+impl JsonStorageAdapter {
     pub fn new(base_dir: PathBuf) -> Self {
         Self {
             profiles_path: base_dir.join("profiles.json"),
@@ -16,8 +16,8 @@ impl JsonStorage {
     }
 }
 
-impl StoragePort for JsonStorage {
-    fn load_profiles(&self) -> Result<Vec<AppProfile>, String> {
+impl StoragePort for JsonStorageAdapter {
+    fn load_profiles(&self) -> Result<Vec<Profile>, String> {
         if !self.profiles_path.exists() {
             return Ok(Vec::new());
         }
@@ -28,7 +28,7 @@ impl StoragePort for JsonStorage {
             .map_err(|err| format!("profiles.json の解析に失敗しました: {err}"))
     }
 
-    fn save_profiles(&self, profiles: &[AppProfile]) -> Result<(), String> {
+    fn save_profiles(&self, profiles: &[Profile]) -> Result<(), String> {
         let json = serde_json::to_string_pretty(profiles)
             .map_err(|err| format!("profiles.json のシリアライズに失敗しました: {err}"))?;
         std::fs::write(&self.profiles_path, json)
@@ -86,7 +86,7 @@ mod tests {
     "RestoreDelayMs": 500
   }
 ]"#;
-        let parsed: Vec<AppProfile> = serde_json::from_str(sample).expect("parse legacy json");
+        let parsed: Vec<Profile> = serde_json::from_str(sample).expect("parse legacy json");
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].name, "Sample VN");
         assert_eq!(parsed[0].width, 1280);
@@ -102,8 +102,8 @@ mod tests {
 
     #[test]
     fn missing_fields_use_legacy_defaults() {
-        let parsed: Vec<AppProfile> = serde_json::from_str("[{}]").expect("parse empty object");
-        assert_eq!(parsed[0], AppProfile::default());
+        let parsed: Vec<Profile> = serde_json::from_str("[{}]").expect("parse empty object");
+        assert_eq!(parsed[0], Profile::default());
         assert!(parsed[0].change_refresh_rate);
         assert_eq!(parsed[0].width, 800);
         assert_eq!(parsed[0].height, 600);
@@ -114,13 +114,13 @@ mod tests {
     #[test]
     fn profiles_save_and_load_roundtrip_with_bom() {
         let dir = temp_dir("vnl-storage-profiles");
-        let storage = JsonStorage::new(dir.clone());
+        let storage = JsonStorageAdapter::new(dir.clone());
         assert_eq!(storage.load_profiles().expect("load missing"), Vec::new());
 
-        let profiles = vec![AppProfile {
+        let profiles = vec![Profile {
             name: "Test".to_string(),
             path: r"C:\Test\App.exe".to_string(),
-            ..AppProfile::default()
+            ..Profile::default()
         }];
         storage.save_profiles(&profiles).expect("save");
         assert_eq!(storage.load_profiles().expect("reload"), profiles);
@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn settings_defaults_and_roundtrip() {
         let dir = temp_dir("vnl-storage-settings");
-        let storage = JsonStorage::new(dir.clone());
+        let storage = JsonStorageAdapter::new(dir.clone());
 
         let initial = storage.load_settings().expect("load missing settings");
         assert!(initial.minimize_to_tray_on_close);

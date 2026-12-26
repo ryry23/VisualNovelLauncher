@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use vnl_domain::{AppProfile, LaunchState, parse_clamped_i32, reorder_profiles};
+use vnl_domain::{Profile, parse_clamped_i32, reorder_profiles};
 
 pub(crate) enum ModalState {
     None,
@@ -23,7 +23,7 @@ pub(crate) enum ModalState {
 
 pub struct LauncherApp {
     pub(crate) focus_handle: FocusHandle,
-    pub(crate) profiles: Vec<AppProfile>,
+    pub(crate) profiles: Vec<Profile>,
     pub(crate) icons: Vec<Option<Arc<RenderImage>>>,
     pub(crate) icon_generation: u64,
     pub(crate) selected: Option<usize>,
@@ -93,7 +93,7 @@ impl LauncherApp {
     pub fn on_launch_finished(&mut self, error: Option<String>, cx: &mut Context<Self>) {
         let services = Arc::clone(&cx.global::<AppRuntime>().services);
         self.running = false;
-        self.status = LaunchState::IDLE_STATUS.to_string();
+        self.status = runtime::IDLE_STATUS.to_string();
         self.display_summary = services
             .display
             .current()
@@ -122,7 +122,7 @@ impl LauncherApp {
         }
         if self.running {
             self.banner = Some((
-                "起動したアプリを終了してから閉じてください。".to_string(),
+                "実行中のタイトルを終了してから閉じてください。".to_string(),
                 false,
             ));
             cx.notify();
@@ -181,12 +181,12 @@ impl LauncherApp {
     pub(crate) fn open_editor(
         &mut self,
         editing_index: Option<usize>,
-        initial: AppProfile,
+        initial: Profile,
         cx: &mut Context<Self>,
     ) {
         let services = Arc::clone(&cx.global::<AppRuntime>().services);
         let name = cx.new(|cx| {
-            let mut input = TextInput::new("edit-name", "アプリの表示名", false, cx);
+            let mut input = TextInput::new("edit-name", "タイトルの表示名", false, cx);
             input.set_value(initial.name.clone(), cx);
             input
         });
@@ -260,12 +260,12 @@ impl LauncherApp {
             let services = Arc::clone(&cx.global::<AppRuntime>().services);
             let path_str = path.to_string_lossy().into_owned();
             let info = services.target_resolver.resolve(&path_str, "");
-            let initial = AppProfile {
+            let initial = Profile {
                 name: info.default_display_name(),
                 path: path_str,
                 change_resolution: false,
                 change_refresh_rate: false,
-                ..AppProfile::default()
+                ..Profile::default()
             };
             self.open_editor(None, initial, cx);
         }
@@ -380,7 +380,7 @@ impl LauncherApp {
             .and_then(|idx| self.profiles.get(idx))
             .and_then(|p| p.last_launched_at.clone());
 
-        let profile = AppProfile {
+        let profile = Profile {
             name,
             path,
             arguments: editor.arguments.read(cx).value().to_string(),
@@ -524,7 +524,7 @@ impl Render for LauncherApp {
                     }
                 }
             }))
-            .child(self.render_toolbar(cx));
+            .child(self.render_header(cx));
 
         if let Some((msg, is_error)) = &self.banner {
             root = root.child(

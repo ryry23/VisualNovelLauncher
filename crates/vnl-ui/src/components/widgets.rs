@@ -2,7 +2,7 @@ use crate::theme;
 use gpui::{IntoElement, RenderImage, SharedString, div, img, prelude::*, px};
 use std::sync::Arc;
 use vnl_app::AppServices;
-use vnl_domain::{AppProfile, RawIcon};
+use vnl_domain::{Profile, RawIcon};
 
 pub fn to_render_image(raw: RawIcon) -> Option<Arc<RenderImage>> {
     let rgba = image::RgbaImage::from_raw(raw.width, raw.height, raw.pixels)?;
@@ -11,7 +11,7 @@ pub fn to_render_image(raw: RawIcon) -> Option<Arc<RenderImage>> {
 
 pub fn load_render_icons_for_profiles(
     services: &AppServices,
-    profiles: &[AppProfile],
+    profiles: &[Profile],
 ) -> Vec<Option<Arc<RenderImage>>> {
     services
         .load_raw_icons_for_profiles(profiles)
@@ -20,7 +20,7 @@ pub fn load_render_icons_for_profiles(
         .collect()
 }
 
-pub fn build_profile_badges(profile: &AppProfile, dpi_percent: u32) -> Vec<(String, bool)> {
+pub fn build_profile_badges(profile: &Profile, dpi_percent: u32) -> Vec<(String, bool)> {
     let mut badges = Vec::new();
     if profile.change_resolution {
         badges.push((format!("{}×{}", profile.width, profile.height), true));

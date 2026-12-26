@@ -7,13 +7,13 @@ use gpui::{
     div, prelude::*, px,
 };
 use std::sync::Arc;
-use vnl_domain::AppProfile;
+use vnl_domain::Profile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
     WideCard,
     SquareCard,
-    SlimList,
+    List,
 }
 
 #[derive(Clone)]
@@ -124,7 +124,7 @@ impl Render for DragPreview {
                             .child(badge_wrap),
                     )
             }
-            ViewMode::SlimList => {
+            ViewMode::List => {
                 let mut badge_row = div().flex().items_center().gap(px(6.0)).flex_shrink_0();
                 for (label, highlight) in &d.badges {
                     badge_row = badge_row.child(badge_pill(label.clone(), *highlight));
@@ -221,7 +221,7 @@ impl LauncherApp {
                             .text_size(px(14.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme::color(theme::TEXT_PRIMARY))
-                            .child("登録されているアプリがありません"),
+                            .child("登録されているタイトルがありません"),
                     )
                     .child(
                         div()
@@ -237,7 +237,7 @@ impl LauncherApp {
 
         let inner_width = (viewport_width - 28.0).max(200.0);
         match self.view_mode {
-            ViewMode::SlimList => {
+            ViewMode::List => {
                 for (idx, profile) in self.profiles.iter().enumerate() {
                     let is_selected = self.selected == Some(idx);
                     let icon = self.icons.get(idx).and_then(Clone::clone);
@@ -359,7 +359,7 @@ impl LauncherApp {
     fn render_wide_card(
         &self,
         idx: usize,
-        profile: &AppProfile,
+        profile: &Profile,
         icon: Option<Arc<RenderImage>>,
         is_selected: bool,
         card_width: f32,
@@ -438,7 +438,7 @@ impl LauncherApp {
     fn render_square_card(
         &self,
         idx: usize,
-        profile: &AppProfile,
+        profile: &Profile,
         icon: Option<Arc<RenderImage>>,
         is_selected: bool,
         card_width: f32,
@@ -523,7 +523,7 @@ impl LauncherApp {
     fn render_profile_row(
         &self,
         idx: usize,
-        profile: &AppProfile,
+        profile: &Profile,
         icon: Option<Arc<RenderImage>>,
         is_selected: bool,
         row_width: f32,
@@ -537,7 +537,7 @@ impl LauncherApp {
             path: profile.path.clone(),
             icon: icon.clone(),
             badges: badges.clone(),
-            view_mode: ViewMode::SlimList,
+            view_mode: ViewMode::List,
             card_width: row_width,
         };
 

@@ -2,7 +2,7 @@ use crate::components::profile_card::ViewMode;
 use crate::main_window::LauncherApp;
 use crate::theme;
 use gpui::{Context, IntoElement, WindowControlArea, div, prelude::*, px};
-use vnl_domain::AppProfile;
+use vnl_domain::Profile;
 
 impl LauncherApp {
     pub(crate) fn render_view_mode_switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -41,17 +41,17 @@ impl LauncherApp {
             .child(
                 view_mode_button(
                     "view-mode-list",
-                    mode == ViewMode::SlimList,
-                    icon_slim_list(mode == ViewMode::SlimList),
+                    mode == ViewMode::List,
+                    icon_list(mode == ViewMode::List),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.view_mode = ViewMode::SlimList;
+                    this.view_mode = ViewMode::List;
                     cx.notify();
                 })),
             )
     }
 
-    pub(crate) fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let menu_open = self.app_menu_open;
         div()
             .h(px(36.0))
@@ -129,9 +129,9 @@ impl LauncherApp {
                                     this.context_menu = None;
                                     this.open_editor(
                                         None,
-                                        AppProfile {
+                                        Profile {
                                             change_refresh_rate: false,
-                                            ..AppProfile::default()
+                                            ..Profile::default()
                                         },
                                         cx,
                                     );
@@ -274,7 +274,7 @@ fn icon_square_cards(active: bool) -> impl IntoElement {
         )
 }
 
-fn icon_slim_list(active: bool) -> impl IntoElement {
+fn icon_list(active: bool) -> impl IntoElement {
     let c = theme::color(if active {
         theme::ACCENT
     } else {

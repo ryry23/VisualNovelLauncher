@@ -1,8 +1,8 @@
-use crate::ports::{ClockPort, DisplayRestoreGuard, LaunchedProcess, ProcessPort, RestoreGuard};
+use crate::ports::{ClockPort, LaunchedProcess, ProcessPort, RestoreGuard};
 use crate::services::AppServices;
 use std::collections::HashSet;
 use std::time::Duration;
-use vnl_domain::{AppProfile, DisplayModeRequest, LaunchState};
+use vnl_domain::{DisplayModeRequest, LaunchState, Profile};
 
 const WRAPPER_GRACE_PERIOD_MS: u64 = 10_000;
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -17,7 +17,7 @@ pub enum LaunchEvent {
 }
 
 pub fn run_launch_sequence(
-    profile: AppProfile,
+    profile: Profile,
     services: &AppServices,
     on_event: &mut dyn FnMut(LaunchEvent),
 ) {
@@ -28,7 +28,7 @@ pub fn run_launch_sequence(
         .target_resolver
         .resolve(&profile.path, &profile.arguments);
     if target.launch_path.is_empty() || target.target_path.is_empty() {
-        let message = "起動対象を解決できませんでした。".to_string();
+        let message = "起動ファイルを解決できませんでした。".to_string();
         on_event(LaunchEvent::StateChanged(LaunchState::fail(
             message.clone(),
         )));
@@ -44,31 +44,25 @@ pub fn run_launch_sequence(
 
     // Declared in acquisition order so Drop (on panic/early return) unwinds in reverse order:
     // DPI guard first, display guard second.
-    let mut display_guard: Option<Box<dyn DisplayRestoreGuard>> = None;
+    let mut display_guard: Option<Box<dyn RestoreGuard>> = None;
     let mut dpi_guard: Option<Box<dyn RestoreGuard>> = None;
 
     let result: Result<(), String> = (|| {
         if changes_display_mode {
-            state = state
-                .clone()
-                .into_applying_env("表示モードを切り替えています…");
+            state = state.clone().into_applying_display();
             on_event(LaunchEvent::StateChanged(state.clone()));
             display_guard = Some(services.display.apply(&display_request)?);
         }
 
         if profile.ignore_dpi_scaling && services.capabilities.supports_dpi_override {
-            state = state
-                .clone()
-                .into_applying_env("DPI 互換設定を適用しています…");
+            state = state.clone().into_applying_dpi();
             on_event(LaunchEvent::StateChanged(state.clone()));
             dpi_guard = Some(services.dpi.apply_ignore_scaling(&target.target_path)?);
         }
 
         let existing_pids = services.process.capture_pids(&target.target_path);
         let launched = services.process.launch(&target)?;
-        state = state
-            .clone()
-            .into_running(format!("{} を実行中", profile.name));
+        state = state.clone().into_running();
         on_event(LaunchEvent::StateChanged(state.clone()));
 
         wait_for_target(
@@ -82,18 +76,18 @@ pub fn run_launch_sequence(
     })();
 
     let run_error = result.err();
+    let mut restore_error = None;
 
-    // 1. Always restore DPI compatibility first.
-    if let Some(mut guard) = dpi_guard.take() {
-        guard.restore();
+    // 1. Always restore DPI compatibility override first.
+    if let Some(mut guard) = dpi_guard.take()
+        && let Err(err) = guard.restore()
+    {
+        restore_error = Some(err);
     }
 
     // 2. Wait RestoreDelayMs, then restore display mode if it was changed.
-    let mut restore_error = None;
     if let Some(mut guard) = display_guard.take() {
-        state = state
-            .clone()
-            .into_restoring("元の表示モードへ戻しています…");
+        state = state.clone().into_restoring_display();
         on_event(LaunchEvent::StateChanged(state));
         if profile.restore_delay_ms > 0 {
             services
@@ -101,7 +95,7 @@ pub fn run_launch_sequence(
                 .sleep(Duration::from_millis(profile.restore_delay_ms as u64));
         }
         if let Err(err) = guard.restore() {
-            restore_error = Some(err);
+            restore_error.get_or_insert(err);
         }
     }
 
@@ -119,7 +113,7 @@ fn wait_for_target(
     process_port: &dyn ProcessPort,
     clock: &dyn ClockPort,
 ) {
-    let mut launcher_exit_ms: Option<u64> = None;
+    let mut wrapper_exit_ms: Option<u64> = None;
 
     loop {
         if let Some(pid) = process_port.find_new_pid(target_path, existing_pids) {
@@ -127,11 +121,11 @@ fn wait_for_target(
             return;
         }
 
-        let launcher_exited = launched_process
+        let wrapper_exited = launched_process
             .as_ref()
             .is_none_or(|proc| proc.has_exited());
-        if launcher_exited {
-            let since = *launcher_exit_ms.get_or_insert_with(|| clock.now_monotonic_ms());
+        if wrapper_exited {
+            let since = *wrapper_exit_ms.get_or_insert_with(|| clock.now_monotonic_ms());
             if clock.now_monotonic_ms().saturating_sub(since) >= WRAPPER_GRACE_PERIOD_MS {
                 return;
             }
@@ -162,7 +156,7 @@ mod tests {
         restore_err: Option<String>,
     }
 
-    impl DisplayRestoreGuard for FakeDisplayGuard {
+    impl RestoreGuard for FakeDisplayGuard {
         fn restore(&mut self) -> Result<(), String> {
             if self.restored {
                 return Ok(());
@@ -199,10 +193,7 @@ mod tests {
             })
         }
 
-        fn apply(
-            &self,
-            _request: &DisplayModeRequest,
-        ) -> Result<Box<dyn DisplayRestoreGuard>, String> {
+        fn apply(&self, _request: &DisplayModeRequest) -> Result<Box<dyn RestoreGuard>, String> {
             self.log
                 .lock()
                 .expect("lock log")
@@ -224,21 +215,22 @@ mod tests {
     }
 
     impl RestoreGuard for FakeDpiGuard {
-        fn restore(&mut self) {
+        fn restore(&mut self) -> Result<(), String> {
             if self.restored {
-                return;
+                return Ok(());
             }
             self.restored = true;
             self.log
                 .lock()
                 .expect("lock log")
                 .push("dpi_restore".to_string());
+            Ok(())
         }
     }
 
     impl Drop for FakeDpiGuard {
         fn drop(&mut self) {
-            self.restore();
+            let _ = self.restore();
         }
     }
 
@@ -368,10 +360,10 @@ mod tests {
 
     struct FakeStoragePort;
     impl StoragePort for FakeStoragePort {
-        fn load_profiles(&self) -> Result<Vec<AppProfile>, String> {
+        fn load_profiles(&self) -> Result<Vec<Profile>, String> {
             Ok(Vec::new())
         }
-        fn save_profiles(&self, _profiles: &[AppProfile]) -> Result<(), String> {
+        fn save_profiles(&self, _profiles: &[Profile]) -> Result<(), String> {
             Ok(())
         }
         fn load_settings(&self) -> Result<AppSettings, String> {
@@ -445,8 +437,8 @@ mod tests {
         }
     }
 
-    fn full_profile() -> AppProfile {
-        AppProfile {
+    fn full_profile() -> Profile {
+        Profile {
             name: "Sample".to_string(),
             path: r"C:\Games\Sample.exe".to_string(),
             change_resolution: true,
@@ -456,7 +448,7 @@ mod tests {
             height: 720,
             refresh_rate: 60,
             restore_delay_ms: 500,
-            ..AppProfile::default()
+            ..Profile::default()
         }
     }
 
