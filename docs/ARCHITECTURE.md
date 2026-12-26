@@ -35,6 +35,7 @@ crates/
       display.rs                 # EnumDisplaySettingsW / ChangeDisplaySettingsW・Drop 復元（DisplayPort）
       dpi.rs                     # GetDpiForSystem / AppCompatFlags\Layers 一時適用と Drop 復元（DpiPort）
       shortcut.rs                # IShellLinkW / IPersistFile COM による .lnk 解決
+      single_instance.rs         # 名前付き Mutex による多重起動防止と既存インスタンス前面化通知
       cmdline.rs                 # CommandLineToArgvW 引数分割と LocalFree 解放
       target_resolver.rs         # 登録ファイル解決（TargetResolverPort）
       process.rs                 # ShellExecuteExW 起動・ToolHelp スナップショット・PID 監視・終了待機（ProcessPort）

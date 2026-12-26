@@ -5,6 +5,7 @@ pub mod dpi;
 pub mod icon;
 pub mod process;
 pub mod shortcut;
+pub mod single_instance;
 pub mod target_resolver;
 pub mod tray;
 
@@ -18,6 +19,9 @@ pub use display::WindowsDisplayAdapter;
 pub use dpi::WindowsDpiAdapter;
 pub use icon::WindowsIconAdapter;
 pub use process::WindowsProcessAdapter;
+pub use single_instance::{
+    SingleInstanceGuard, notify_existing_instance, try_acquire_single_instance,
+};
 pub use target_resolver::WindowsTargetResolverAdapter;
 pub use tray::WindowsTrayAdapter;
 

@@ -5,7 +5,8 @@ use std::sync::Arc;
 use vnl_app::AppServices;
 use vnl_platform_windows::{
     WindowsClockAdapter, WindowsDisplayAdapter, WindowsDpiAdapter, WindowsIconAdapter,
-    WindowsProcessAdapter, WindowsTargetResolverAdapter, WindowsTrayAdapter, windows_capabilities,
+    WindowsProcessAdapter, WindowsTargetResolverAdapter, WindowsTrayAdapter,
+    notify_existing_instance, try_acquire_single_instance, windows_capabilities,
 };
 use vnl_storage_json::JsonStorageAdapter;
 use vnl_ui::runtime;
@@ -30,6 +31,11 @@ fn build_services() -> Arc<AppServices> {
 }
 
 fn main() {
+    let Some(_instance_guard) = try_acquire_single_instance() else {
+        notify_existing_instance();
+        return;
+    };
+
     let services = build_services();
     gpui_platform::application()
         .with_quit_mode(QuitMode::Explicit)

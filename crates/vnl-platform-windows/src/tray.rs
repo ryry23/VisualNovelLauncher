@@ -27,8 +27,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{GUID, PCWSTR};
 
+pub(crate) const TRAY_WINDOW_CLASS: &str = "VisualNovelLauncherTrayWindow";
+pub(crate) const TRAY_WINDOW_NAME: &str = "Visual Novel Launcher Tray";
 const WM_TRAYICON: u32 = WM_APP + 1;
 const WM_TRAY_SET_VISIBLE: u32 = WM_APP + 2;
+pub(crate) const WM_TRAY_SHOW_LAUNCHER: u32 = WM_APP + 3;
 const TRAY_ICON_ID: u32 = 1;
 const HOVER_TIMER_ID: usize = 1;
 const HOVER_OPEN_DELAY_MS: u32 = 140;
@@ -229,7 +232,7 @@ fn run_tray_thread(
         }
     };
 
-    let class_name = to_wide_null("VisualNovelLauncherTrayWindow");
+    let class_name = to_wide_null(TRAY_WINDOW_CLASS);
     let wnd_class = WNDCLASSW {
         lpfnWndProc: Some(tray_wnd_proc),
         hInstance: hinstance.into(),
@@ -242,7 +245,7 @@ fn run_tray_thread(
         let _ = RegisterClassW(&wnd_class);
     }
 
-    let window_name = to_wide_null("Visual Novel Launcher Tray");
+    let window_name = to_wide_null(TRAY_WINDOW_NAME);
     // SAFETY: Creates a hidden top-level message window (not shown) to receive tray callbacks and TaskbarCreated.
     let hwnd = match unsafe {
         CreateWindowExW(
@@ -333,6 +336,10 @@ unsafe extern "system" fn tray_wnd_proc(
                 } else {
                     state.remove_icon(hwnd);
                 }
+                return LRESULT(0);
+            }
+            WM_TRAY_SHOW_LAUNCHER => {
+                let _ = state.tx.send(TrayEvent::OpenLauncher);
                 return LRESULT(0);
             }
             WM_TRAYICON => {
