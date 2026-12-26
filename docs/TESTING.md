@@ -40,7 +40,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-toolchain.ps
 
 ## CI / リリースワークフロー
 
-- **`.github/workflows/build.yml`**：`push` / `pull_request` で `windows-2022` 上の `verify.ps1 -Scope Code` と `build-release.ps1` を実行し、`VisualNovelLauncher.exe` / `LICENSE` / `README.md` 同梱アーティファクトを生成する。
+- **`.github/workflows/build.yml`**：`push` で `windows-2022` 上の `verify.ps1 -Scope Code` と `build-release.ps1` を実行し、`VisualNovelLauncher.exe` / `LICENSE` / `README.md` 同梱アーティファクトを生成する。
 - **`.github/workflows/release.yml`**：GitHub Release 公開時に `VisualNovelLauncher-v<version>-win-x64.zip` を作成・添付する。
 
 ## 実機目視チェック（UI / Win32 変更時）

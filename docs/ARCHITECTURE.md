@@ -29,7 +29,7 @@ scripts/
   toolchain.ps1              # プロセスローカル PATH 設定（システム環境非汚染）
 build-release.ps1            # Release ビルドと配布フォルダ出力
 verify.ps1                   # 検証ゲートスクリプト（Docs / Code / All）
-.github/workflows/build.yml  # push / PR 時の検証・ビルド CI
+.github/workflows/build.yml  # push 時の検証・ビルド CI
 .github/workflows/release.yml# Release 公開時の ZIP 生成・アップロード
 ```
 
