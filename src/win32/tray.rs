@@ -416,11 +416,14 @@ fn show_context_menu(hwnd: HWND, tx: &Sender<TrayEvent>) {
 fn create_tray_icon() -> (HICON, bool) {
     const SIZE: usize = 32;
     let mut pixels = vec![0u8; SIZE * SIZE * 4]; // BGRA
+    let mut mask = [0u8; (SIZE / 8) * SIZE];
 
     for y in 0..SIZE {
         for x in 0..SIZE {
             let in_rounded_rect = is_inside_rounded_rect(x as f32 + 0.5, y as f32 + 0.5, 32.0, 7.0);
             if !in_rounded_rect {
+                // Monochrome AND mask: 1 = transparent
+                mask[y * (SIZE / 8) + (x / 8)] |= 1u8 << (7 - (x % 8));
                 continue;
             }
             let is_v = is_inside_v_glyph(x as f32 + 0.5, y as f32 + 0.5);
@@ -441,7 +444,6 @@ fn create_tray_icon() -> (HICON, bool) {
         }
     }
 
-    let mask = [0u8; (SIZE / 8) * SIZE];
     // SAFETY: `pixels` and `mask` match the 32x32 32-bpp color and 1-bpp mask layouts.
     let color_bmp = unsafe {
         CreateBitmap(
