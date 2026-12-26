@@ -103,7 +103,7 @@ impl LauncherApp {
                                     this.app_menu_open = false;
                                     runtime::request_quit_app(cx);
                                 }))
-                                .child("アプリを終了"),
+                                .child("ランチャーを終了"),
                         ),
                 )
                 .into_any_element(),

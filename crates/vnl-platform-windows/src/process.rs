@@ -1,5 +1,5 @@
-use super::from_wide_null;
-use super::launch::{launch_shell_execute, normalize_full_path};
+use super::target_resolver::normalize_full_path;
+use super::{from_wide_null, to_wide_null};
 use std::collections::HashSet;
 use std::mem::size_of;
 use std::path::Path;
@@ -13,7 +13,9 @@ use windows::Win32::System::Threading::{
     INFINITE, OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
 };
-use windows::core::PWSTR;
+use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{PCWSTR, PWSTR};
 
 pub struct WindowsProcessAdapter;
 
@@ -72,6 +74,38 @@ impl ProcessPort for WindowsProcessAdapter {
             target_handle.wait_for_exit();
         }
     }
+}
+
+fn launch_shell_execute(target: &LaunchTarget) -> Result<Option<ProcessHandle>, String> {
+    let file = to_wide_null(&target.launch_path);
+    let params = to_wide_null(&target.arguments);
+    let dir = to_wide_null(&target.working_directory);
+    let verb = to_wide_null("open");
+
+    let mut exec_info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: if target.arguments.is_empty() {
+            PCWSTR::null()
+        } else {
+            PCWSTR(params.as_ptr())
+        },
+        lpDirectory: if target.working_directory.is_empty() {
+            PCWSTR::null()
+        } else {
+            PCWSTR(dir.as_ptr())
+        },
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+
+    // SAFETY: All wide string buffers live across the `ShellExecuteExW` call and `cbSize` is set.
+    unsafe { ShellExecuteExW(&mut exec_info) }
+        .map_err(|err| format!("プロセスを開始できませんでした: {err}"))?;
+
+    Ok(ProcessHandle::from_raw(exec_info.hProcess))
 }
 
 fn open_process_for_wait(pid: u32) -> Option<ProcessHandle> {

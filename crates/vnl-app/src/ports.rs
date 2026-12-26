@@ -2,21 +2,17 @@ use std::collections::HashSet;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 use vnl_domain::{
-    AppProfile, AppSettings, DisplayMode, DisplayModeRequest, LaunchTarget, RawIcon, TrayEvent,
+    AppSettings, DisplayMode, DisplayModeRequest, LaunchTarget, Profile, RawIcon, TrayEvent,
     TrayWorkArea,
 };
 
 pub trait RestoreGuard: Send {
-    fn restore(&mut self);
-}
-
-pub trait DisplayRestoreGuard: Send {
     fn restore(&mut self) -> Result<(), String>;
 }
 
 pub trait DisplayPort: Send + Sync {
     fn current(&self) -> Result<DisplayMode, String>;
-    fn apply(&self, request: &DisplayModeRequest) -> Result<Box<dyn DisplayRestoreGuard>, String>;
+    fn apply(&self, request: &DisplayModeRequest) -> Result<Box<dyn RestoreGuard>, String>;
 }
 
 pub trait DpiPort: Send + Sync {
@@ -57,8 +53,8 @@ pub trait TrayPort: Send + Sync {
 }
 
 pub trait StoragePort: Send + Sync {
-    fn load_profiles(&self) -> Result<Vec<AppProfile>, String>;
-    fn save_profiles(&self, profiles: &[AppProfile]) -> Result<(), String>;
+    fn load_profiles(&self) -> Result<Vec<Profile>, String>;
+    fn save_profiles(&self, profiles: &[Profile]) -> Result<(), String>;
     fn load_settings(&self) -> Result<AppSettings, String>;
     fn save_settings(&self, settings: &AppSettings) -> Result<(), String>;
 }

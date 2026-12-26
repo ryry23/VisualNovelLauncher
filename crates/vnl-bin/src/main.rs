@@ -5,20 +5,22 @@ use std::sync::Arc;
 use vnl_app::AppServices;
 use vnl_platform_windows::{
     WindowsClockAdapter, WindowsDisplayAdapter, WindowsDpiAdapter, WindowsIconAdapter,
-    WindowsProcessAdapter, WindowsTargetResolver, WindowsTrayAdapter, windows_capabilities,
+    WindowsProcessAdapter, WindowsTargetResolverAdapter, WindowsTrayAdapter, windows_capabilities,
 };
-use vnl_storage_json::JsonStorage;
+use vnl_storage_json::JsonStorageAdapter;
 use vnl_ui::runtime;
 
 fn build_services() -> Arc<AppServices> {
     let capabilities = windows_capabilities();
-    let storage = Arc::new(JsonStorage::new(capabilities.default_storage_dir.clone()));
+    let storage = Arc::new(JsonStorageAdapter::new(
+        capabilities.default_storage_dir.clone(),
+    ));
 
     Arc::new(AppServices {
         capabilities,
         display: Arc::new(WindowsDisplayAdapter),
         dpi: Arc::new(WindowsDpiAdapter),
-        target_resolver: Arc::new(WindowsTargetResolver),
+        target_resolver: Arc::new(WindowsTargetResolverAdapter),
         process: Arc::new(WindowsProcessAdapter),
         icon: Arc::new(WindowsIconAdapter),
         tray: Arc::new(WindowsTrayAdapter),

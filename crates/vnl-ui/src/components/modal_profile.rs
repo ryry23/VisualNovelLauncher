@@ -32,7 +32,7 @@ impl LauncherApp {
         let title = if editor.editing_index.is_some() {
             "設定を編集"
         } else {
-            "アプリを追加"
+            "タイトルを追加"
         };
         let icon_el = div()
             .w(px(40.0))
@@ -176,7 +176,7 @@ impl LauncherApp {
             .capabilities
             .supports_dpi_override;
 
-        let mut env_card = div()
+        let mut display_dpi_card = div()
             .p(px(12.0))
             .rounded(px(theme::RADIUS_MD))
             .bg(theme::color(theme::BG_SURFACE))
@@ -253,7 +253,7 @@ impl LauncherApp {
             );
 
         if supports_dpi_override {
-            env_card = env_card.child(
+            display_dpi_card = display_dpi_card.child(
                 div()
                     .flex()
                     .items_center()
@@ -293,7 +293,7 @@ impl LauncherApp {
             );
         }
 
-        env_card = env_card.child(
+        display_dpi_card = display_dpi_card.child(
             div()
                 .pt(px(6.0))
                 .border_t_1()
@@ -301,7 +301,7 @@ impl LauncherApp {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(field_label("復帰待機時間"))
+                .child(field_label("復元待機時間"))
                 .child(
                     div()
                         .flex()
@@ -346,7 +346,7 @@ impl LauncherApp {
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(field_label("アプリ (.exe / .lnk)"))
+                    .child(field_label("登録ファイル (.exe / .lnk)"))
                     .child(
                         div()
                             .flex()
@@ -366,6 +366,6 @@ impl LauncherApp {
                     .child(field_label("起動引数"))
                     .child(editor.arguments.clone()),
             )
-            .child(env_card)
+            .child(display_dpi_card)
     }
 }

@@ -1,7 +1,7 @@
 use crate::main_window::LauncherApp;
+use crate::runtime;
 use crate::theme;
 use gpui::{Context, IntoElement, div, prelude::*, px};
-use vnl_domain::LaunchState;
 
 impl LauncherApp {
     pub(crate) fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -13,7 +13,7 @@ impl LauncherApp {
         } else if let Some(profile) = selected_profile {
             profile.path.clone()
         } else {
-            LaunchState::IDLE_STATUS.to_string()
+            runtime::IDLE_STATUS.to_string()
         };
 
         let button_label = if self.running {

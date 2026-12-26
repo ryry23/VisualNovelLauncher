@@ -452,7 +452,7 @@ fn show_context_menu(hwnd: HWND, tx: &Sender<TrayEvent>) {
     };
 
     let open_label = to_wide_null("ランチャーを開く");
-    let quit_label = to_wide_null("アプリを終了");
+    let quit_label = to_wide_null("ランチャーを終了");
 
     // SAFETY: All label pointers are valid null-terminated UTF-16 buffers for the call duration.
     unsafe {

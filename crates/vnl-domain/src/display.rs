@@ -1,4 +1,4 @@
-use crate::profile::AppProfile;
+use crate::profile::Profile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DisplayMode {
@@ -21,7 +21,7 @@ pub struct DisplayModeRequest {
 }
 
 impl DisplayModeRequest {
-    pub fn from_profile(profile: &AppProfile) -> Self {
+    pub fn from_profile(profile: &Profile) -> Self {
         let (width, height) =
             if profile.change_resolution && profile.width > 0 && profile.height > 0 {
                 (Some(profile.width as u32), Some(profile.height as u32))

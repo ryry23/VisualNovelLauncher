@@ -22,7 +22,7 @@ fn default_restore_delay_ms() -> i32 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
-pub struct AppProfile {
+pub struct Profile {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -47,7 +47,7 @@ pub struct AppProfile {
     pub last_launched_at: Option<String>,
 }
 
-impl Default for AppProfile {
+impl Default for Profile {
     fn default() -> Self {
         Self {
             name: String::new(),
@@ -65,7 +65,7 @@ impl Default for AppProfile {
     }
 }
 
-impl AppProfile {
+impl Profile {
     pub fn changes_display_mode(&self) -> bool {
         self.change_resolution || self.change_refresh_rate
     }
@@ -104,7 +104,7 @@ impl AppProfile {
             parts.push(format!("{}Hz", self.refresh_rate));
         }
         if self.ignore_dpi_scaling {
-            parts.push("DPI無視".to_string());
+            parts.push("DPI 無視".to_string());
         }
         if parts.is_empty() {
             "変更なし".to_string()
@@ -133,7 +133,7 @@ pub fn parse_clamped_i32(raw: &str, default: i32, min: i32, max: i32) -> i32 {
     raw.trim().parse::<i32>().unwrap_or(default).clamp(min, max)
 }
 
-pub fn reorder_profiles(profiles: &mut Vec<AppProfile>, from: usize, to: usize) -> bool {
+pub fn reorder_profiles(profiles: &mut Vec<Profile>, from: usize, to: usize) -> bool {
     if from == to || from >= profiles.len() || to >= profiles.len() {
         return false;
     }
@@ -143,7 +143,7 @@ pub fn reorder_profiles(profiles: &mut Vec<AppProfile>, from: usize, to: usize) 
 }
 
 pub fn mark_profile_launched(
-    profiles: &mut [AppProfile],
+    profiles: &mut [Profile],
     index: usize,
     expected_path: &str,
     timestamp: String,
@@ -163,22 +163,22 @@ mod tests {
 
     #[test]
     fn mini_summary_formats_active_options() {
-        let profile = AppProfile {
+        let profile = Profile {
             change_resolution: true,
             width: 1280,
             height: 720,
             change_refresh_rate: true,
             refresh_rate: 60,
             ignore_dpi_scaling: true,
-            ..AppProfile::default()
+            ..Profile::default()
         };
-        assert_eq!(profile.mini_summary(), "1280×720 · 60Hz · DPI無視");
+        assert_eq!(profile.mini_summary(), "1280×720 · 60Hz · DPI 無視");
 
-        let plain = AppProfile {
+        let plain = Profile {
             change_resolution: false,
             change_refresh_rate: false,
             ignore_dpi_scaling: false,
-            ..AppProfile::default()
+            ..Profile::default()
         };
         assert_eq!(plain.mini_summary(), "変更なし");
     }
@@ -186,17 +186,17 @@ mod tests {
     #[test]
     fn reorder_profiles_moves_item_and_rejects_invalid_indices() {
         let mut list = vec![
-            AppProfile {
+            Profile {
                 name: "A".to_string(),
-                ..AppProfile::default()
+                ..Profile::default()
             },
-            AppProfile {
+            Profile {
                 name: "B".to_string(),
-                ..AppProfile::default()
+                ..Profile::default()
             },
-            AppProfile {
+            Profile {
                 name: "C".to_string(),
-                ..AppProfile::default()
+                ..Profile::default()
             },
         ];
         assert!(reorder_profiles(&mut list, 0, 2));
@@ -216,10 +216,10 @@ mod tests {
 
     #[test]
     fn mark_profile_launched_updates_only_matching_path() {
-        let mut list = vec![AppProfile {
+        let mut list = vec![Profile {
             name: "A".to_string(),
             path: r"C:\Games\A.exe".to_string(),
-            ..AppProfile::default()
+            ..Profile::default()
         }];
         assert!(!mark_profile_launched(
             &mut list,

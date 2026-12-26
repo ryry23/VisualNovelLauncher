@@ -1,5 +1,5 @@
 use std::mem::size_of;
-use vnl_app::{DisplayPort, DisplayRestoreGuard};
+use vnl_app::{DisplayPort, RestoreGuard};
 use vnl_domain::{DisplayMode, DisplayModeRequest};
 use windows::Win32::Graphics::Gdi::{
     CDS_TYPE, ChangeDisplaySettingsW, DEVMODEW, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY,
@@ -8,12 +8,12 @@ use windows::Win32::Graphics::Gdi::{
 
 pub struct WindowsDisplayAdapter;
 
-struct WinDisplayRestoreGuard {
+struct WindowsDisplayRestoreGuard {
     original: DEVMODEW,
     restored: bool,
 }
 
-impl DisplayRestoreGuard for WinDisplayRestoreGuard {
+impl RestoreGuard for WindowsDisplayRestoreGuard {
     fn restore(&mut self) -> Result<(), String> {
         if self.restored {
             return Ok(());
@@ -22,13 +22,16 @@ impl DisplayRestoreGuard for WinDisplayRestoreGuard {
         // SAFETY: `self.original` is the exact `DEVMODEW` previously captured via `EnumDisplaySettingsW`.
         let result = unsafe { ChangeDisplaySettingsW(Some(&self.original), CDS_TYPE(0)) };
         if result != DISP_CHANGE_SUCCESSFUL {
-            return Err(format!("元の表示モードへ戻せません (code {})。", result.0));
+            return Err(format!(
+                "元の表示モードへ復元できません (code {})。",
+                result.0
+            ));
         }
         Ok(())
     }
 }
 
-impl Drop for WinDisplayRestoreGuard {
+impl Drop for WindowsDisplayRestoreGuard {
     fn drop(&mut self) {
         let _ = self.restore();
     }
@@ -58,7 +61,7 @@ impl DisplayPort for WindowsDisplayAdapter {
         })
     }
 
-    fn apply(&self, request: &DisplayModeRequest) -> Result<Box<dyn DisplayRestoreGuard>, String> {
+    fn apply(&self, request: &DisplayModeRequest) -> Result<Box<dyn RestoreGuard>, String> {
         let original = current_dev_mode()?;
         let mut next = original;
         next.dmFields = Default::default();
@@ -81,7 +84,7 @@ impl DisplayPort for WindowsDisplayAdapter {
         if result != DISP_CHANGE_SUCCESSFUL {
             return Err(format!("表示モードを変更できません (code {})。", result.0));
         }
-        Ok(Box::new(WinDisplayRestoreGuard {
+        Ok(Box::new(WindowsDisplayRestoreGuard {
             original,
             restored: false,
         }))

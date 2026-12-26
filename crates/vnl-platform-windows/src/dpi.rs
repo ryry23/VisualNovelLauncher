@@ -121,9 +121,16 @@ fn write_string_value(key: HKEY, name: &[u16], value: &str) -> Result<(), String
     Ok(())
 }
 
-fn delete_value(key: HKEY, name: &[u16]) {
+fn delete_value(key: HKEY, name: &[u16]) -> Result<(), String> {
     // SAFETY: `key` is a valid writable `HKEY` and `name` is NUL-terminated UTF-16.
-    let _ = unsafe { RegDeleteValueW(key, PCWSTR(name.as_ptr())) };
+    let status = unsafe { RegDeleteValueW(key, PCWSTR(name.as_ptr())) };
+    if status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND {
+        return Err(format!(
+            "DPI 互換レジストリ値を削除できません (code {})。",
+            status.0
+        ));
+    }
+    Ok(())
 }
 
 pub struct DpiOverrideGuard {
@@ -157,26 +164,23 @@ impl DpiOverrideGuard {
 }
 
 impl RestoreGuard for DpiOverrideGuard {
-    fn restore(&mut self) {
+    fn restore(&mut self) -> Result<(), String> {
         if self.restored {
-            return;
+            return Ok(());
         }
         self.restored = true;
-        if let Ok(key) = open_layers_key() {
-            let name = to_wide_null(&self.target_path);
-            match &self.previous_value {
-                None => delete_value(key.0, &name),
-                Some(prev) => {
-                    let _ = write_string_value(key.0, &name, prev);
-                }
-            }
+        let key = open_layers_key()?;
+        let name = to_wide_null(&self.target_path);
+        match &self.previous_value {
+            None => delete_value(key.0, &name),
+            Some(prev) => write_string_value(key.0, &name, prev),
         }
     }
 }
 
 impl Drop for DpiOverrideGuard {
     fn drop(&mut self) {
-        self.restore();
+        let _ = self.restore();
     }
 }
 

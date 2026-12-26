@@ -9,11 +9,11 @@ use gpui::{
 };
 use std::sync::Arc;
 use std::time::Duration;
-use vnl_domain::AppProfile;
+use vnl_domain::Profile;
 
 pub struct MiniLauncherApp {
     focus_handle: FocusHandle,
-    profiles: Vec<AppProfile>,
+    profiles: Vec<Profile>,
     icons: Vec<Option<Arc<RenderImage>>>,
     hovered_index: Option<usize>,
     activated_once: bool,
@@ -21,7 +21,7 @@ pub struct MiniLauncherApp {
 }
 
 impl MiniLauncherApp {
-    pub fn new(profiles: Vec<AppProfile>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(profiles: Vec<Profile>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let activated_once = window.is_window_active();
@@ -100,7 +100,7 @@ impl MiniLauncherApp {
 impl Render for MiniLauncherApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_running = cx.global::<AppRuntime>().is_running();
-        let running_name = cx.global::<AppRuntime>().running_profile_name();
+        let running_name = cx.global::<AppRuntime>().active_profile_name();
 
         let (right_header_text, right_header_color) = if let Some(name) = running_name {
             (format!("{name} 実行中"), theme::TEXT_WARNING)
@@ -130,7 +130,7 @@ impl Render for MiniLauncherApp {
                     .justify_center()
                     .text_size(px(12.0))
                     .text_color(theme::color(theme::TEXT_MUTED))
-                    .child("アプリが未登録です"),
+                    .child("タイトルが未登録です"),
             );
         } else {
             for (idx, profile) in self.profiles.iter().enumerate() {

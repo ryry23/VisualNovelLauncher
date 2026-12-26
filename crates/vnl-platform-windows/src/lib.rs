@@ -3,9 +3,9 @@ pub mod cmdline;
 pub mod display;
 pub mod dpi;
 pub mod icon;
-pub mod launch;
 pub mod process;
 pub mod shortcut;
+pub mod target_resolver;
 pub mod tray;
 
 use std::ffi::OsStr;
@@ -17,8 +17,8 @@ pub use clock::WindowsClockAdapter;
 pub use display::WindowsDisplayAdapter;
 pub use dpi::WindowsDpiAdapter;
 pub use icon::WindowsIconAdapter;
-pub use launch::WindowsTargetResolver;
 pub use process::WindowsProcessAdapter;
+pub use target_resolver::WindowsTargetResolverAdapter;
 pub use tray::WindowsTrayAdapter;
 
 pub fn windows_capabilities() -> PlatformCapabilities {

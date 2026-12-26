@@ -9,9 +9,22 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use vnl_app::{AppServices, LaunchEvent, TrayHandlePort, run_launch_sequence};
-use vnl_domain::{AppProfile, AppSettings, LaunchState, ScreenRect, TrayEvent};
+use vnl_domain::{AppSettings, LaunchState, Profile, ScreenRect, TrayEvent};
 
+pub const IDLE_STATUS: &str = "タイトルを選択してください";
 const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(280);
+
+pub fn launch_status_text(state: &LaunchState) -> String {
+    match state {
+        LaunchState::Idle => IDLE_STATUS.to_string(),
+        LaunchState::Resolving { .. } => "起動を準備しています…".to_string(),
+        LaunchState::ApplyingDisplay { .. } => "表示モードを切り替えています…".to_string(),
+        LaunchState::ApplyingDpi { .. } => "DPI 互換上書きを適用しています…".to_string(),
+        LaunchState::Running { profile_name } => format!("{profile_name} を実行中"),
+        LaunchState::RestoringDisplay { .. } => "元の表示モードへ復元しています…".to_string(),
+        LaunchState::Failed { message } => message.clone(),
+    }
+}
 
 pub struct MiniWindowTrack {
     pub handle: WindowHandle<MiniLauncherApp>,
@@ -37,12 +50,12 @@ impl AppRuntime {
         self.launch_state.is_busy()
     }
 
-    pub fn running_profile_name(&self) -> Option<String> {
-        self.launch_state.running_profile_name().map(str::to_string)
+    pub fn active_profile_name(&self) -> Option<String> {
+        self.launch_state.active_profile_name().map(str::to_string)
     }
 
     pub fn status_text(&self) -> String {
-        self.launch_state.status_text().to_string()
+        launch_status_text(&self.launch_state)
     }
 }
 
@@ -360,7 +373,7 @@ pub fn request_quit_app(cx: &mut App) {
         if let Some(handle) = cx.global::<AppRuntime>().main_window {
             let _ = handle.update(cx, |app, _window, cx| {
                 app.show_banner(
-                    "起動したアプリを終了してから閉じてください。".to_string(),
+                    "実行中のタイトルを終了してから閉じてください。".to_string(),
                     false,
                     cx,
                 );
@@ -390,14 +403,14 @@ pub fn request_quit_app(cx: &mut App) {
 
 pub fn start_launch(
     profile_index: usize,
-    profile: AppProfile,
+    profile: Profile,
     cx: &mut App,
 ) -> Result<String, String> {
     if cx.global::<AppRuntime>().is_running() {
-        return Err("別のアプリが起動中です。終了してから実行してください。".to_string());
+        return Err("別のタイトルが実行中です。終了してから実行してください。".to_string());
     }
     if !Path::new(&profile.path).is_file() {
-        return Err("アプリが見つかりません。設定を編集してください。".to_string());
+        return Err("登録ファイルが見つかりません。設定を編集してください。".to_string());
     }
 
     let services = Arc::clone(&cx.global::<AppRuntime>().services);
