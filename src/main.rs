@@ -26,6 +26,9 @@ fn main() {
             window.on_window_should_close(cx, move |_window, cx| {
                 view_for_close.update(cx, |app, cx| app.allow_window_close(cx))
             });
+            window.defer(cx, |window, _cx| {
+                window.refresh();
+            });
             view
         })
         .detach_and_log_err(cx);

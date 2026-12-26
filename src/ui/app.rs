@@ -7,7 +7,7 @@ use crate::win32::icon::extract_icon_image;
 use crate::win32::launch::{LaunchInfo, launch_shell_execute};
 use crate::win32::process;
 use gpui::{
-    AnyElement, Context, Entity, ExternalPaths, FocusHandle, IntoElement, KeyDownEvent,
+    AnyElement, ClickEvent, Context, Entity, ExternalPaths, FocusHandle, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage, SharedString, Window, div,
     img, prelude::*, px,
 };
@@ -235,6 +235,7 @@ pub struct LauncherApp {
     store: ProfileStore,
     profiles: Vec<AppProfile>,
     icons: Vec<Option<Arc<RenderImage>>>,
+    icon_generation: u64,
     selected: Option<usize>,
     view_mode: ViewMode,
     running: bool,
@@ -254,18 +255,19 @@ impl LauncherApp {
             Ok(list) => (list, None),
             Err(err) => (Vec::new(), Some((err, true))),
         };
-        let icons = load_icons_for_profiles(&profiles);
+        let icons = vec![None; profiles.len()];
         let selected = (!profiles.is_empty()).then_some(0);
         let dpi_percent = current_dpi_percent();
         let display_summary = DisplayMode::current()
             .map(|m| m.summary())
             .unwrap_or_else(|_| "表示モード取得不可".to_string());
 
-        Self {
+        let mut app = Self {
             focus_handle: cx.focus_handle(),
             store,
             profiles,
             icons,
+            icon_generation: 0,
             selected,
             view_mode: ViewMode::WideCard,
             running: false,
@@ -276,7 +278,9 @@ impl LauncherApp {
             modal: ModalState::None,
             context_menu: None,
             drop_queue: VecDeque::new(),
-        }
+        };
+        app.reload_icons(cx);
+        app
     }
 
     pub fn allow_window_close(&mut self, cx: &mut Context<Self>) -> bool {
@@ -298,8 +302,41 @@ impl LauncherApp {
         }
     }
 
-    fn reload_icons(&mut self) {
-        self.icons = load_icons_for_profiles(&self.profiles);
+    fn reload_icons(&mut self, cx: &mut Context<Self>) {
+        self.icon_generation = self.icon_generation.wrapping_add(1);
+        let generation = self.icon_generation;
+        if self.profiles.is_empty() {
+            self.icons.clear();
+            return;
+        }
+        let profiles = self.profiles.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let icons = load_icons_for_profiles(&profiles);
+            let _ = tx.send(icons);
+        });
+        cx.spawn(async move |this, cx| {
+            loop {
+                match rx.try_recv() {
+                    Ok(icons) => {
+                        let _ = this.update(cx, |app, cx| {
+                            if app.icon_generation == generation {
+                                app.icons = icons;
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(25))
+                            .await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        })
+        .detach();
     }
 
     fn open_editor(
@@ -513,7 +550,7 @@ impl LauncherApp {
         }
         self.modal = ModalState::None;
         self.save_profiles();
-        self.reload_icons();
+        self.reload_icons(cx);
         self.open_next_dropped(cx);
         cx.notify();
     }
@@ -534,6 +571,7 @@ impl LauncherApp {
             let icon = self.icons.remove(from);
             self.icons.insert(to.min(self.icons.len()), icon);
         }
+        self.icon_generation = self.icon_generation.wrapping_add(1);
         self.selected = Some(to);
         self.context_menu = None;
         self.save_profiles();
@@ -550,18 +588,24 @@ impl LauncherApp {
         let idx = drag_data.index;
         el.on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            cx.listener(move |this, _event: &MouseDownEvent, _, cx| {
                 if this.running {
                     return;
                 }
                 this.context_menu = None;
                 this.selected = Some(idx);
                 cx.notify();
-                if event.click_count >= 2 {
-                    this.launch_selected(cx);
-                }
             }),
         )
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if this.running {
+                return;
+            }
+            if event.click_count() >= 2 {
+                this.selected = Some(idx);
+                this.launch_selected(window, cx);
+            }
+        }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -598,6 +642,7 @@ impl LauncherApp {
             if idx < self.icons.len() {
                 self.icons.remove(idx);
             }
+            self.icon_generation = self.icon_generation.wrapping_add(1);
             self.selected = if self.profiles.is_empty() {
                 None
             } else {
@@ -609,10 +654,11 @@ impl LauncherApp {
         cx.notify();
     }
 
-    fn launch_selected(&mut self, cx: &mut Context<Self>) {
+    fn launch_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.running {
             return;
         }
+        cx.stop_active_drag(window);
         let Some(selected_idx) = self.selected else {
             return;
         };
@@ -1266,7 +1312,9 @@ impl LauncherApp {
                                 s.cursor_pointer()
                                     .hover(|h| h.bg(theme::color(theme::ACCENT_HOVER)))
                             })
-                            .on_click(cx.listener(|this, _, _, cx| this.launch_selected(cx)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.launch_selected(window, cx);
+                            }))
                             .child(button_label),
                     ),
             )
@@ -1331,10 +1379,10 @@ impl LauncherApp {
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(
                             context_menu_item("ctx-launch", "▶", "起動", false).on_click(
-                                cx.listener(move |this, _, _, cx| {
+                                cx.listener(move |this, _, window, cx| {
                                     this.context_menu = None;
                                     this.selected = Some(idx);
-                                    this.launch_selected(cx);
+                                    this.launch_selected(window, cx);
                                 }),
                             ),
                         )
