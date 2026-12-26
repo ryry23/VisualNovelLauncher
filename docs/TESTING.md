@@ -47,7 +47,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-toolchain.ps
 
 UI レイアウトや Win32 連携を変更した際は、以下を実機確認対象とする（コミット条件外・未実施時は完了報告へ記載）：
 
-- 高 DPI 環境でスリムリスト・モーダルの文字・ボタンが見切れないこと
+- 高 DPI 環境でリスト・モーダルの文字・ボタンが見切れないこと
 - `.exe` と `.lnk` の登録・ドラッグ＆ドロップ・アイコン取得が動作すること
-- 解像度／リフレッシュレート変更後に終了時へ自動復帰し、復帰後の GPUI 描画が正常であること
-- `IgnoreDpiScaling` 有効時、終了後に `HKCU\...\AppCompatFlags\Layers` の対象値が元に戻ること
+- 解像度／リフレッシュレート変更後に終了時へ自動復元し、復元後の GPUI 描画が正常であること
+- `IgnoreDpiScaling` 有効時、終了後に `HKCU\...\AppCompatFlags\Layers` の対象値が復元されること
