@@ -780,7 +780,7 @@ impl LauncherApp {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .h(px(36.0))
-            .pl(px(12.0))
+            .pl(px(8.0))
             .pr(px(4.0))
             .bg(theme::color(theme::BG_SURFACE))
             .border_b_1()
@@ -788,38 +788,6 @@ impl LauncherApp {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .flex_shrink_0()
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(
-                        div()
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .rounded(px(5.0))
-                            .bg(theme::color(theme::ACCENT_SUBTLE))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(11.0))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme::color(theme::ACCENT))
-                            .child("V"),
-                    )
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded(px(99.0))
-                            .bg(theme::color(theme::BG_BADGE))
-                            .text_size(px(11.0))
-                            .text_color(theme::color(theme::TEXT_SECONDARY))
-                            .child(format!("{}", self.profiles.len())),
-                    ),
-            )
             .child(
                 div()
                     .flex_1()
