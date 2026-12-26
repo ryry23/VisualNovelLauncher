@@ -8,8 +8,8 @@ use crate::win32::launch::{LaunchInfo, launch_shell_execute};
 use crate::win32::process;
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, ExternalPaths, FocusHandle, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage, SharedString, Window, div,
-    img, prelude::*, px,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage, SharedString, Window,
+    WindowControlArea, div, img, prelude::*, px,
 };
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -779,31 +779,40 @@ impl LauncherApp {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px(px(16.0))
-            .py(px(12.0))
+            .h(px(36.0))
+            .pl(px(12.0))
+            .pr(px(4.0))
             .bg(theme::color(theme::BG_SURFACE))
             .border_b_1()
             .border_color(theme::color(theme::BORDER_SUBTLE))
             .flex()
             .items_center()
-            .justify_between()
-            .gap(px(12.0))
+            .gap(px(8.0))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(6.0))
+                    .flex_shrink_0()
+                    .window_control_area(WindowControlArea::Drag)
                     .child(
                         div()
-                            .text_size(px(14.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme::color(theme::TEXT_PRIMARY))
-                            .child("登録済みタイトル"),
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .rounded(px(5.0))
+                            .bg(theme::color(theme::ACCENT_SUBTLE))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(11.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(theme::color(theme::ACCENT))
+                            .child("V"),
                     )
                     .child(
                         div()
-                            .px(px(7.0))
-                            .py(px(2.0))
+                            .px(px(6.0))
+                            .py(px(1.0))
                             .rounded(px(99.0))
                             .bg(theme::color(theme::BG_BADGE))
                             .text_size(px(11.0))
@@ -813,20 +822,27 @@ impl LauncherApp {
             )
             .child(
                 div()
+                    .flex_1()
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .child(
+                div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(6.0))
+                    .flex_shrink_0()
                     .child(self.render_view_mode_switcher(cx))
                     .child(
                         div()
                             .id("btn-add")
-                            .h(px(30.0))
-                            .px(px(12.0))
+                            .w(px(26.0))
+                            .h(px(24.0))
                             .rounded(px(theme::RADIUS_SM))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(12.0))
+                            .text_size(px(15.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .bg(theme::color(if self.running {
                                 theme::BG_BADGE
@@ -855,7 +871,34 @@ impl LauncherApp {
                                     );
                                 }
                             }))
-                            .child("+ 追加"),
+                            .child("+"),
+                    )
+                    .child(
+                        div()
+                            .ml(px(2.0))
+                            .pl(px(6.0))
+                            .border_l_1()
+                            .border_color(theme::color(theme::BORDER_SUBTLE))
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .child(window_control_button("win-min", "─", false).on_click(
+                                |_, window, _| {
+                                    window.minimize_window();
+                                },
+                            ))
+                            .child(window_control_button("win-max", "□", false).on_click(
+                                |_, window, _| {
+                                    window.zoom_window();
+                                },
+                            ))
+                            .child(window_control_button("win-close", "✕", true).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    if this.allow_window_close(cx) {
+                                        window.remove_window();
+                                    }
+                                }),
+                            )),
                     ),
             )
     }
@@ -865,10 +908,10 @@ impl LauncherApp {
             .id("profile-list")
             .flex_1()
             .overflow_y_scroll()
-            .p(px(14.0))
+            .p(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(10.0));
+            .gap(px(8.0));
 
         if self.profiles.is_empty() {
             list = list.child(
@@ -895,7 +938,9 @@ impl LauncherApp {
                         div()
                             .text_size(px(12.0))
                             .text_color(theme::color(theme::TEXT_MUTED))
-                            .child("右上の「+ 追加」または .exe / .lnk をドラッグ＆ドロップしてください"),
+                            .child(
+                                "右上の「+」または .exe / .lnk をドラッグ＆ドロップしてください",
+                            ),
                     ),
             );
             return list;
@@ -1231,10 +1276,7 @@ impl LauncherApp {
         let status_text = if self.running {
             self.status.clone()
         } else if let Some(profile) = selected_profile {
-            format!(
-                "{}  ·  ダブルクリックで起動 / 右クリックでメニュー",
-                profile.path
-            )
+            profile.path.clone()
         } else {
             "アプリを選択してください".to_string()
         };
@@ -1246,15 +1288,15 @@ impl LauncherApp {
         };
 
         div()
-            .px(px(16.0))
-            .py(px(10.0))
+            .px(px(12.0))
+            .py(px(6.0))
             .bg(theme::color(theme::BG_SURFACE))
             .border_t_1()
             .border_color(theme::color(theme::BORDER_SUBTLE))
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(12.0))
+            .gap(px(10.0))
             .child(
                 div()
                     .min_w_0()
@@ -1272,7 +1314,7 @@ impl LauncherApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(10.0))
                     .flex_shrink_0()
                     .child(
                         div()
@@ -1286,8 +1328,8 @@ impl LauncherApp {
                     .child(
                         div()
                             .id("btn-launch")
-                            .h(px(30.0))
-                            .px(px(14.0))
+                            .h(px(26.0))
+                            .px(px(12.0))
                             .rounded(px(theme::RADIUS_SM))
                             .flex()
                             .items_center()
@@ -2087,6 +2129,33 @@ fn badge_pill(label: String, highlight: bool) -> impl IntoElement {
             theme::TEXT_SECONDARY
         }))
         .child(label)
+}
+
+fn window_control_button(
+    id: &'static str,
+    glyph: &'static str,
+    danger: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .w(px(28.0))
+        .h(px(26.0))
+        .rounded(px(4.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(11.0))
+        .text_color(theme::color(theme::TEXT_SECONDARY))
+        .cursor_pointer()
+        .hover(move |h| {
+            h.bg(theme::color(if danger {
+                theme::BG_DANGER_HOVER
+            } else {
+                theme::BG_HOVER
+            }))
+            .text_color(theme::color(theme::TEXT_PRIMARY))
+        })
+        .child(glyph)
 }
 
 fn view_mode_button(

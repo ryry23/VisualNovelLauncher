@@ -9,12 +9,13 @@ use ui::app::LauncherApp;
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
-        let bounds = WindowBounds::centered(None, size(px(820.0), px(560.0)), cx);
+        let bounds = WindowBounds::centered(None, size(px(780.0), px(520.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),
-            window_min_size: Some(size(px(580.0), px(420.0))),
+            window_min_size: Some(size(px(540.0), px(380.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Visual Novel Launcher".into()),
+                appears_transparent: true,
                 ..Default::default()
             }),
             ..Default::default()
