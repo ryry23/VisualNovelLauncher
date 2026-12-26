@@ -4,7 +4,7 @@
 
 ## 動作環境
 
-- Windows 10 / 11 x64（DirectX 11 対応）
+- Windows 10 / 11 x64
 
 ## 使い方
 
