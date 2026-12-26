@@ -5,14 +5,23 @@ use crate::win32::display::DisplayMode;
 use crate::win32::dpi::DpiOverrideGuard;
 use crate::win32::launch::{LaunchInfo, launch_shell_execute};
 use crate::win32::process;
-use crate::win32::tray::{TrayEvent, TrayHandle, work_area_for_point};
+use crate::win32::tray::{ScreenRect, TrayEvent, TrayHandle, cursor_pos, work_area_for_point};
 use gpui::{
-    App, AsyncApp, Bounds, Global, TitlebarOptions, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, point, prelude::*, px, size,
+    App, AsyncApp, Bounds, Global, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, point, prelude::*, px, size,
 };
 use std::path::Path;
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(280);
+
+pub struct MiniWindowTrack {
+    pub handle: WindowHandle<MiniLauncherApp>,
+    pub popup_rect: ScreenRect,
+    pub icon_rect: ScreenRect,
+    pub leave_since: Option<Instant>,
+}
 
 enum LaunchEvent {
     Status(String),
@@ -27,7 +36,7 @@ pub struct AppRuntime {
     pub settings: AppSettings,
     pub tray: Option<TrayHandle>,
     pub main_window: Option<WindowHandle<LauncherApp>>,
-    pub mini_window: Option<WindowHandle<MiniLauncherApp>>,
+    pub mini_track: Option<MiniWindowTrack>,
     pub running_game: Option<String>,
     pub running_status: String,
     pub quitting: bool,
@@ -58,7 +67,7 @@ pub fn init_runtime(cx: &mut App) -> Receiver<TrayEvent> {
         settings,
         tray,
         main_window: None,
-        mini_window: None,
+        mini_track: None,
         running_game: None,
         running_status: "アプリを選択してください".to_string(),
         quitting: false,
@@ -72,8 +81,19 @@ pub fn start_tray_event_loop(tray_rx: Receiver<TrayEvent>, cx: &mut App) {
         loop {
             while let Ok(event) = tray_rx.try_recv() {
                 cx.update(|cx| match event {
-                    TrayEvent::LeftClick { cursor_x, cursor_y } => {
-                        toggle_mini_launcher(cursor_x, cursor_y, cx);
+                    TrayEvent::Hover {
+                        cursor_x,
+                        cursor_y,
+                        icon_rect,
+                    } => {
+                        open_or_keep_mini_launcher(cursor_x, cursor_y, icon_rect, cx);
+                    }
+                    TrayEvent::LeftClick {
+                        cursor_x,
+                        cursor_y,
+                        icon_rect,
+                    } => {
+                        toggle_mini_launcher(cursor_x, cursor_y, icon_rect, cx);
                     }
                     TrayEvent::OpenLauncher => {
                         close_mini_launcher(cx);
@@ -84,12 +104,49 @@ pub fn start_tray_event_loop(tray_rx: Receiver<TrayEvent>, cx: &mut App) {
                     }
                 });
             }
+            cx.update(check_mini_launcher_hover_leave);
             cx.background_executor()
                 .timer(Duration::from_millis(40))
                 .await;
         }
     })
     .detach();
+}
+
+fn check_mini_launcher_hover_leave(cx: &mut App) {
+    let should_close = {
+        let Some(track) = cx.global_mut::<AppRuntime>().mini_track.as_mut() else {
+            return;
+        };
+        let Some((x, y)) = cursor_pos() else {
+            return;
+        };
+        let bridge_rect = ScreenRect {
+            left: track.popup_rect.left.min(track.icon_rect.left) - 4,
+            top: track.popup_rect.bottom.min(track.icon_rect.top) - 4,
+            right: track.popup_rect.right.max(track.icon_rect.right) + 4,
+            bottom: track.popup_rect.bottom.max(track.icon_rect.bottom) + 4,
+        };
+        let inside = track.popup_rect.expanded(4).contains(x, y)
+            || track.icon_rect.expanded(6).contains(x, y)
+            || bridge_rect.contains(x, y);
+        if inside {
+            track.leave_since = None;
+            false
+        } else {
+            let now = Instant::now();
+            match track.leave_since {
+                None => {
+                    track.leave_since = Some(now);
+                    false
+                }
+                Some(since) => now.duration_since(since) >= HOVER_CLOSE_DELAY,
+            }
+        }
+    };
+    if should_close {
+        close_mini_launcher(cx);
+    }
 }
 
 pub fn open_or_focus_main_window(cx: &mut App) {
@@ -142,9 +199,24 @@ pub fn open_or_focus_main_window(cx: &mut App) {
     .detach();
 }
 
-pub fn toggle_mini_launcher(cursor_x: i32, cursor_y: i32, cx: &mut App) {
-    if let Some(handle) = cx.global_mut::<AppRuntime>().mini_window.take() {
-        let was_open = handle
+pub fn open_or_keep_mini_launcher(
+    cursor_x: i32,
+    cursor_y: i32,
+    icon_rect: ScreenRect,
+    cx: &mut App,
+) {
+    if let Some(track) = cx.global_mut::<AppRuntime>().mini_track.as_mut() {
+        track.icon_rect = icon_rect;
+        track.leave_since = None;
+        return;
+    }
+    spawn_mini_launcher(cursor_x, cursor_y, icon_rect, cx);
+}
+
+pub fn toggle_mini_launcher(cursor_x: i32, cursor_y: i32, icon_rect: ScreenRect, cx: &mut App) {
+    if let Some(track) = cx.global_mut::<AppRuntime>().mini_track.take() {
+        let was_open = track
+            .handle
             .update(cx, |_, window, _| {
                 window.remove_window();
             })
@@ -153,7 +225,10 @@ pub fn toggle_mini_launcher(cursor_x: i32, cursor_y: i32, cx: &mut App) {
             return;
         }
     }
+    spawn_mini_launcher(cursor_x, cursor_y, icon_rect, cx);
+}
 
+fn spawn_mini_launcher(cursor_x: i32, cursor_y: i32, icon_rect: ScreenRect, cx: &mut App) {
     let profiles = ProfileStore::default_portable().load().unwrap_or_default();
     let item_count = profiles.len();
     let popup_width: f32 = 268.0;
@@ -164,15 +239,16 @@ pub fn toggle_mini_launcher(cursor_x: i32, cursor_y: i32, cx: &mut App) {
     };
     let popup_height: f32 = 34.0 + list_height + 34.0;
 
+    let anchor_x = icon_rect.center_x();
     let work = work_area_for_point(cursor_x, cursor_y);
     let scale = work.dpi_scale.max(1.0);
     let work_left = work.left as f32 / scale;
     let work_top = work.top as f32 / scale;
     let work_right = work.right as f32 / scale;
     let work_bottom = work.bottom as f32 / scale;
-    let margin = 8.0;
+    let margin = 10.0;
 
-    let desired_x = (cursor_x as f32 / scale) - popup_width * 0.5;
+    let desired_x = (anchor_x as f32 / scale) - popup_width * 0.5;
     let min_x = work_left + margin;
     let max_x = (work_right - popup_width - margin).max(min_x);
     let x = desired_x.clamp(min_x, max_x);
@@ -180,6 +256,13 @@ pub fn toggle_mini_launcher(cursor_x: i32, cursor_y: i32, cx: &mut App) {
     let min_y = work_top + margin;
     let max_y = (work_bottom - popup_height - margin).max(min_y);
     let y = max_y;
+
+    let popup_rect = ScreenRect {
+        left: (x * scale).round() as i32,
+        top: (y * scale).round() as i32,
+        right: ((x + popup_width) * scale).round() as i32,
+        bottom: ((y + popup_height) * scale).round() as i32,
+    };
 
     let bounds = WindowBounds::Windowed(Bounds {
         origin: point(px(x), px(y)),
@@ -195,6 +278,7 @@ pub fn toggle_mini_launcher(cursor_x: i32, cursor_y: i32, cx: &mut App) {
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Blurred,
         ..Default::default()
     };
 
@@ -210,7 +294,12 @@ pub fn toggle_mini_launcher(cursor_x: i32, cursor_y: i32, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         if let Ok(handle) = task.await {
             cx.update(|cx| {
-                cx.global_mut::<AppRuntime>().mini_window = Some(handle);
+                cx.global_mut::<AppRuntime>().mini_track = Some(MiniWindowTrack {
+                    handle,
+                    popup_rect,
+                    icon_rect,
+                    leave_since: None,
+                });
                 cx.activate(true);
             });
         }
@@ -219,8 +308,8 @@ pub fn toggle_mini_launcher(cursor_x: i32, cursor_y: i32, cx: &mut App) {
 }
 
 pub fn close_mini_launcher(cx: &mut App) {
-    if let Some(handle) = cx.global_mut::<AppRuntime>().mini_window.take() {
-        let _ = handle.update(cx, |_, window, _| {
+    if let Some(track) = cx.global_mut::<AppRuntime>().mini_track.take() {
+        let _ = track.handle.update(cx, |_, window, _| {
             window.remove_window();
         });
     }
@@ -246,12 +335,12 @@ pub fn handle_window_closed(cx: &mut App) {
         {
             runtime.main_window = None;
         }
-        if let Some(mini_h) = runtime.mini_window
+        if let Some(track) = &runtime.mini_track
             && !open_windows
                 .iter()
-                .any(|w| w.window_id() == mini_h.window_id())
+                .any(|w| w.window_id() == track.handle.window_id())
         {
-            runtime.mini_window = None;
+            runtime.mini_track = None;
         }
         let tray_unavailable = runtime.tray.is_none();
         let quit_needed = runtime.quitting
@@ -288,7 +377,10 @@ pub fn request_quit_app(cx: &mut App) {
         let runtime = cx.global_mut::<AppRuntime>();
         runtime.quitting = true;
         runtime.tray = None;
-        (runtime.main_window.take(), runtime.mini_window.take())
+        (
+            runtime.main_window.take(),
+            runtime.mini_track.take().map(|t| t.handle),
+        )
     };
 
     if let Some(h) = mini_h {
@@ -360,7 +452,8 @@ pub fn start_launch(profile_index: usize, profile: AppProfile, cx: &mut App) -> 
                                 });
                             }
                         }
-                        if let Some(handle) = cx.global::<AppRuntime>().mini_window {
+                        if let Some(track) = &cx.global::<AppRuntime>().mini_track {
+                            let handle = track.handle;
                             let _ = handle.update(cx, |_, _window, cx| cx.notify());
                         }
                     });
@@ -396,7 +489,8 @@ fn notify_windows(cx: &mut App) {
             app.sync_from_runtime(cx);
         });
     }
-    if let Some(handle) = cx.global::<AppRuntime>().mini_window {
+    if let Some(track) = &cx.global::<AppRuntime>().mini_track {
+        let handle = track.handle;
         let _ = handle.update(cx, |_, _window, cx| {
             cx.notify();
         });

@@ -6,7 +6,7 @@ use crate::ui::runtime::{
 use crate::ui::theme;
 use gpui::{
     Context, FocusHandle, IntoElement, KeyDownEvent, Render, RenderImage, Window, div, img,
-    prelude::*, px,
+    prelude::*, px, rgba,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,7 +29,7 @@ impl MiniLauncherApp {
             if window.is_window_active() {
                 this.activated_once = true;
             } else if this.activated_once {
-                cx.global_mut::<AppRuntime>().mini_window = None;
+                cx.global_mut::<AppRuntime>().mini_track = None;
                 window.remove_window();
             }
         })
@@ -203,9 +203,9 @@ impl Render for MiniLauncherApp {
             .track_focus(&self.focus_handle)
             .size_full()
             .rounded(px(theme::RADIUS_LG))
-            .bg(theme::color(theme::BG_BASE))
+            .bg(rgba(0x181b20e0))
             .border_1()
-            .border_color(theme::color(theme::BORDER_STRONG))
+            .border_color(rgba(0xffffff22))
             .text_color(theme::color(theme::TEXT_PRIMARY))
             .flex()
             .flex_col()
@@ -220,9 +220,9 @@ impl Render for MiniLauncherApp {
                 div()
                     .h(px(34.0))
                     .px(px(10.0))
-                    .bg(theme::color(theme::BG_SURFACE))
+                    .bg(rgba(0x14171cc8))
                     .border_b_1()
-                    .border_color(theme::color(theme::BORDER_SUBTLE))
+                    .border_color(rgba(0xffffff14))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -263,9 +263,9 @@ impl Render for MiniLauncherApp {
                 div()
                     .h(px(34.0))
                     .px(px(8.0))
-                    .bg(theme::color(theme::BG_SURFACE))
+                    .bg(rgba(0x14171cc8))
                     .border_t_1()
-                    .border_color(theme::color(theme::BORDER_SUBTLE))
+                    .border_color(rgba(0xffffff14))
                     .flex()
                     .items_center()
                     .justify_between()
