@@ -1,18 +1,15 @@
-use crate::model::{AppProfile, AppSettings, ProfileStore, SettingsStore};
-use crate::ui::app::LauncherApp;
-use crate::ui::mini_launcher::MiniLauncherApp;
-use crate::win32::display::DisplayMode;
-use crate::win32::dpi::DpiOverrideGuard;
-use crate::win32::launch::{LaunchInfo, launch_shell_execute};
-use crate::win32::process;
-use crate::win32::tray::{ScreenRect, TrayEvent, TrayHandle, cursor_pos, work_area_for_point};
+use crate::main_window::LauncherApp;
+use crate::mini_launcher::MiniLauncherApp;
 use gpui::{
     App, AsyncApp, Bounds, Global, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
     WindowHandle, WindowKind, WindowOptions, point, prelude::*, px, size,
 };
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
+use vnl_app::{AppServices, LaunchEvent, TrayHandlePort, run_launch_sequence};
+use vnl_domain::{AppProfile, AppSettings, LaunchState, ScreenRect, TrayEvent};
 
 const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(280);
 
@@ -23,22 +20,13 @@ pub struct MiniWindowTrack {
     pub leave_since: Option<Instant>,
 }
 
-enum LaunchEvent {
-    Status(String),
-    Finished {
-        error: Option<String>,
-        restore_error: Option<String>,
-    },
-}
-
 pub struct AppRuntime {
-    pub settings_store: SettingsStore,
+    pub services: Arc<AppServices>,
     pub settings: AppSettings,
-    pub tray: Option<TrayHandle>,
+    pub tray: Option<Box<dyn TrayHandlePort>>,
     pub main_window: Option<WindowHandle<LauncherApp>>,
     pub mini_track: Option<MiniWindowTrack>,
-    pub running_game: Option<String>,
-    pub running_status: String,
+    pub launch_state: LaunchState,
     pub quitting: bool,
 }
 
@@ -46,15 +34,22 @@ impl Global for AppRuntime {}
 
 impl AppRuntime {
     pub fn is_running(&self) -> bool {
-        self.running_game.is_some()
+        self.launch_state.is_busy()
+    }
+
+    pub fn running_profile_name(&self) -> Option<String> {
+        self.launch_state.running_profile_name().map(str::to_string)
+    }
+
+    pub fn status_text(&self) -> String {
+        self.launch_state.status_text().to_string()
     }
 }
 
-pub fn init_runtime(cx: &mut App) -> Receiver<TrayEvent> {
-    let settings_store = SettingsStore::default_portable();
-    let settings = settings_store.load().unwrap_or_default();
+pub fn init_runtime(services: Arc<AppServices>, cx: &mut App) -> Receiver<TrayEvent> {
+    let settings = services.storage.load_settings().unwrap_or_default();
 
-    let (tray, tray_rx) = match TrayHandle::start(settings.minimize_to_tray_on_close) {
+    let (tray, tray_rx) = match services.tray.start(settings.minimize_to_tray_on_close) {
         Ok((handle, rx)) => (Some(handle), rx),
         Err(_) => {
             let (_tx, rx) = std::sync::mpsc::channel();
@@ -63,13 +58,12 @@ pub fn init_runtime(cx: &mut App) -> Receiver<TrayEvent> {
     };
 
     cx.set_global(AppRuntime {
-        settings_store,
+        services,
         settings,
         tray,
         main_window: None,
         mini_track: None,
-        running_game: None,
-        running_status: "アプリを選択してください".to_string(),
+        launch_state: LaunchState::Idle,
         quitting: false,
     });
 
@@ -115,10 +109,11 @@ pub fn start_tray_event_loop(tray_rx: Receiver<TrayEvent>, cx: &mut App) {
 
 fn check_mini_launcher_hover_leave(cx: &mut App) {
     let should_close = {
-        let Some(track) = cx.global_mut::<AppRuntime>().mini_track.as_mut() else {
+        let rt = cx.global_mut::<AppRuntime>();
+        let Some((x, y)) = rt.services.tray.cursor_pos() else {
             return;
         };
-        let Some((x, y)) = cursor_pos() else {
+        let Some(track) = rt.mini_track.as_mut() else {
             return;
         };
         let bridge_rect = ScreenRect {
@@ -229,7 +224,8 @@ pub fn toggle_mini_launcher(cursor_x: i32, cursor_y: i32, icon_rect: ScreenRect,
 }
 
 fn spawn_mini_launcher(cursor_x: i32, cursor_y: i32, icon_rect: ScreenRect, cx: &mut App) {
-    let profiles = ProfileStore::default_portable().load().unwrap_or_default();
+    let services = Arc::clone(&cx.global::<AppRuntime>().services);
+    let profiles = services.storage.load_profiles().unwrap_or_default();
     let item_count = profiles.len();
     let popup_width: f32 = 268.0;
     let list_height = if item_count == 0 {
@@ -240,7 +236,7 @@ fn spawn_mini_launcher(cursor_x: i32, cursor_y: i32, icon_rect: ScreenRect, cx: 
     let popup_height: f32 = 34.0 + list_height + 34.0;
 
     let anchor_x = icon_rect.center_x();
-    let work = work_area_for_point(cursor_x, cursor_y);
+    let work = services.tray.work_area_for_point(cursor_x, cursor_y);
     let scale = work.dpi_scale.max(1.0);
     let work_left = work.left as f32 / scale;
     let work_top = work.top as f32 / scale;
@@ -321,7 +317,7 @@ pub fn set_minimize_to_tray(enabled: bool, cx: &mut App) -> Result<(), String> {
     if let Some(tray) = &runtime.tray {
         tray.set_visible(enabled);
     }
-    runtime.settings_store.save(&runtime.settings)
+    runtime.services.storage.save_settings(&runtime.settings)
 }
 
 pub fn handle_window_closed(cx: &mut App) {
@@ -392,7 +388,11 @@ pub fn request_quit_app(cx: &mut App) {
     cx.quit();
 }
 
-pub fn start_launch(profile_index: usize, profile: AppProfile, cx: &mut App) -> Result<(), String> {
+pub fn start_launch(
+    profile_index: usize,
+    profile: AppProfile,
+    cx: &mut App,
+) -> Result<String, String> {
     if cx.global::<AppRuntime>().is_running() {
         return Err("別のアプリが起動中です。終了してから実行してください。".to_string());
     }
@@ -400,32 +400,28 @@ pub fn start_launch(profile_index: usize, profile: AppProfile, cx: &mut App) -> 
         return Err("アプリが見つかりません。設定を編集してください。".to_string());
     }
 
-    // Persist LastLaunchedAt on disk so both main & mini views stay in sync.
-    let store = ProfileStore::default_portable();
-    if let Ok(mut list) = store.load()
-        && let Some(target) = list.get_mut(profile_index)
-        && target.path == profile.path
-    {
-        target.last_launched_at = Some(crate::win32::current_local_timestamp());
-        let _ = store.save(&list);
-    }
+    let services = Arc::clone(&cx.global::<AppRuntime>().services);
+    let launched_at = services.record_launch_timestamp(profile_index, &profile.path);
 
     {
         let runtime = cx.global_mut::<AppRuntime>();
-        runtime.running_game = Some(profile.name.clone());
-        runtime.running_status = "起動を準備しています…".to_string();
+        runtime.launch_state = LaunchState::start_resolving(profile.name.clone());
     }
     notify_windows(cx);
 
     let (tx, rx) = std::sync::mpsc::channel::<LaunchEvent>();
-    std::thread::spawn(move || run_launch_sequence(profile, &tx));
+    std::thread::spawn(move || {
+        run_launch_sequence(profile, &services, &mut |event| {
+            let _ = tx.send(event);
+        });
+    });
 
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {
             match rx.try_recv() {
-                Ok(LaunchEvent::Status(msg)) => {
+                Ok(LaunchEvent::StateChanged(next_state)) => {
                     cx.update(|cx| {
-                        cx.global_mut::<AppRuntime>().running_status = msg;
+                        cx.global_mut::<AppRuntime>().launch_state = next_state;
                         notify_windows(cx);
                     });
                 }
@@ -434,11 +430,7 @@ pub fn start_launch(profile_index: usize, profile: AppProfile, cx: &mut App) -> 
                     restore_error,
                 }) => {
                     cx.update(|cx| {
-                        {
-                            let runtime = cx.global_mut::<AppRuntime>();
-                            runtime.running_game = None;
-                            runtime.running_status = "アプリを選択してください".to_string();
-                        }
+                        cx.global_mut::<AppRuntime>().launch_state = LaunchState::finish();
                         let err_msg = error.or(restore_error);
                         if let Some(handle) = cx.global::<AppRuntime>().main_window {
                             let _ = handle.update(cx, |app, _window, cx| {
@@ -466,11 +458,7 @@ pub fn start_launch(profile_index: usize, profile: AppProfile, cx: &mut App) -> 
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     cx.update(|cx| {
-                        {
-                            let runtime = cx.global_mut::<AppRuntime>();
-                            runtime.running_game = None;
-                            runtime.running_status = "アプリを選択してください".to_string();
-                        }
+                        cx.global_mut::<AppRuntime>().launch_state = LaunchState::finish();
                         notify_windows(cx);
                     });
                     break;
@@ -480,7 +468,7 @@ pub fn start_launch(profile_index: usize, profile: AppProfile, cx: &mut App) -> 
     })
     .detach();
 
-    Ok(())
+    Ok(launched_at)
 }
 
 fn notify_windows(cx: &mut App) {
@@ -495,85 +483,4 @@ fn notify_windows(cx: &mut App) {
             cx.notify();
         });
     }
-}
-
-fn run_launch_sequence(profile: AppProfile, tx: &std::sync::mpsc::Sender<LaunchEvent>) {
-    let launch_info = LaunchInfo::resolve(&profile.path, &profile.arguments);
-    let changes_display_mode = profile.change_resolution || profile.change_refresh_rate;
-    let original = match DisplayMode::current() {
-        Ok(mode) => mode,
-        Err(err) => {
-            let _ = tx.send(LaunchEvent::Finished {
-                error: Some(err),
-                restore_error: None,
-            });
-            return;
-        }
-    };
-
-    let mut dpi_guard: Option<DpiOverrideGuard> = None;
-    let mut run_error: Option<String> = None;
-
-    let result: Result<(), String> = (|| {
-        if changes_display_mode {
-            let _ = tx.send(LaunchEvent::Status(
-                "表示モードを切り替えています…".to_string(),
-            ));
-            DisplayMode::change_to(
-                if profile.change_resolution {
-                    profile.width
-                } else {
-                    0
-                },
-                if profile.change_resolution {
-                    profile.height
-                } else {
-                    0
-                },
-                if profile.change_refresh_rate {
-                    profile.refresh_rate
-                } else {
-                    0
-                },
-            )?;
-        }
-
-        if profile.ignore_dpi_scaling {
-            dpi_guard = Some(DpiOverrideGuard::apply_ignore_scaling(
-                &launch_info.target_path,
-            )?);
-        }
-
-        let existing_pids = process::capture_pids(&launch_info.target_path);
-        let launched = launch_shell_execute(&launch_info)?;
-        let _ = tx.send(LaunchEvent::Status(format!("{} を実行中", profile.name)));
-        process::wait_for_target(&launch_info.target_path, &existing_pids, launched);
-        Ok(())
-    })();
-
-    if let Err(err) = result {
-        run_error = Some(err);
-    }
-
-    if let Some(mut guard) = dpi_guard {
-        guard.restore();
-    }
-
-    let mut restore_error = None;
-    if changes_display_mode {
-        let _ = tx.send(LaunchEvent::Status(
-            "元の表示モードへ戻しています…".to_string(),
-        ));
-        if profile.restore_delay_ms > 0 {
-            std::thread::sleep(Duration::from_millis(profile.restore_delay_ms as u64));
-        }
-        if let Err(err) = original.restore() {
-            restore_error = Some(err);
-        }
-    }
-
-    let _ = tx.send(LaunchEvent::Finished {
-        error: run_error,
-        restore_error,
-    });
 }

@@ -11,7 +11,7 @@ if (-not $cargo) {
     throw 'cargo が見つかりません。先に .\scripts\setup-toolchain.ps1 を実行してください。'
 }
 
-& $cargo.Source build --release --locked --manifest-path "$PSScriptRoot\Cargo.toml"
+& $cargo.Source build --release --locked --package vnl-bin --manifest-path "$PSScriptRoot\Cargo.toml"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $exe = Join-Path $PSScriptRoot 'target\release\VisualNovelLauncher.exe'

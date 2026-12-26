@@ -1,9 +1,10 @@
 use super::from_wide_null;
-use super::launch::normalize_full_path;
+use super::launch::{launch_shell_execute, normalize_full_path};
 use std::collections::HashSet;
 use std::mem::size_of;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use vnl_app::{LaunchedProcess, ProcessPort};
+use vnl_domain::LaunchTarget;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -14,7 +15,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::PWSTR;
 
-pub struct ProcessHandle(HANDLE);
+pub struct WindowsProcessAdapter;
+
+pub(crate) struct ProcessHandle(HANDLE);
 
 // SAFETY: Windows process `HANDLE` values are kernel handles safe to send across threads.
 unsafe impl Send for ProcessHandle {}
@@ -28,14 +31,16 @@ impl ProcessHandle {
         }
     }
 
-    pub fn has_exited(&self) -> bool {
-        // SAFETY: `self.0` is an owned valid process handle; timeout 0 polls without blocking.
-        unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
-    }
-
     pub fn wait_for_exit(&self) {
         // SAFETY: `self.0` is an owned valid process handle opened with `SYNCHRONIZE`.
         let _ = unsafe { WaitForSingleObject(self.0, INFINITE) };
+    }
+}
+
+impl LaunchedProcess for ProcessHandle {
+    fn has_exited(&self) -> bool {
+        // SAFETY: `self.0` is an owned valid process handle; timeout 0 polls without blocking.
+        unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
     }
 }
 
@@ -46,38 +51,26 @@ impl Drop for ProcessHandle {
     }
 }
 
-pub fn capture_pids(executable_path: &str) -> HashSet<u32> {
-    find_matching_pids(executable_path).into_iter().collect()
-}
+impl ProcessPort for WindowsProcessAdapter {
+    fn capture_pids(&self, executable_path: &str) -> HashSet<u32> {
+        find_matching_pids(executable_path).into_iter().collect()
+    }
 
-pub fn wait_for_target(
-    target_path: &str,
-    existing_pids: &HashSet<u32>,
-    launched_process: Option<ProcessHandle>,
-) {
-    let mut launcher_exit_time: Option<Instant> = None;
+    fn launch(&self, target: &LaunchTarget) -> Result<Option<Box<dyn LaunchedProcess>>, String> {
+        let handle = launch_shell_execute(target)?;
+        Ok(handle.map(|h| Box::new(h) as Box<dyn LaunchedProcess>))
+    }
 
-    loop {
-        if let Some(pid) = find_matching_pids(target_path)
+    fn find_new_pid(&self, executable_path: &str, existing_pids: &HashSet<u32>) -> Option<u32> {
+        find_matching_pids(executable_path)
             .into_iter()
             .find(|pid| !existing_pids.contains(pid))
-            && let Some(target_handle) = open_process_for_wait(pid)
-        {
+    }
+
+    fn wait_for_pid_exit(&self, pid: u32) {
+        if let Some(target_handle) = open_process_for_wait(pid) {
             target_handle.wait_for_exit();
-            return;
         }
-
-        let launcher_exited = launched_process
-            .as_ref()
-            .is_none_or(ProcessHandle::has_exited);
-        if launcher_exited {
-            let since = *launcher_exit_time.get_or_insert_with(Instant::now);
-            if since.elapsed() >= Duration::from_secs(10) {
-                return;
-            }
-        }
-
-        std::thread::sleep(Duration::from_millis(250));
     }
 }
 

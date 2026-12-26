@@ -1,5 +1,5 @@
 use super::{from_wide_null, to_wide_null};
-use std::ptr::null_mut;
+use vnl_app::{DpiPort, RestoreGuard};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
@@ -10,7 +10,9 @@ use windows::core::PCWSTR;
 
 const LAYERS_KEY: &str = r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
 
-pub fn current_dpi_percent() -> u32 {
+pub struct WindowsDpiAdapter;
+
+pub(crate) fn current_dpi_percent() -> u32 {
     // SAFETY: `GetDpiForSystem` takes no pointers and returns the system DPI (or 0 on failure).
     let dpi = unsafe { GetDpiForSystem() };
     if dpi == 0 {
@@ -122,7 +124,6 @@ fn write_string_value(key: HKEY, name: &[u16], value: &str) -> Result<(), String
 fn delete_value(key: HKEY, name: &[u16]) {
     // SAFETY: `key` is a valid writable `HKEY` and `name` is NUL-terminated UTF-16.
     let _ = unsafe { RegDeleteValueW(key, PCWSTR(name.as_ptr())) };
-    let _ = null_mut::<u8>();
 }
 
 pub struct DpiOverrideGuard {
@@ -153,8 +154,10 @@ impl DpiOverrideGuard {
             restored: false,
         })
     }
+}
 
-    pub fn restore(&mut self) {
+impl RestoreGuard for DpiOverrideGuard {
+    fn restore(&mut self) {
         if self.restored {
             return;
         }
@@ -174,5 +177,17 @@ impl DpiOverrideGuard {
 impl Drop for DpiOverrideGuard {
     fn drop(&mut self) {
         self.restore();
+    }
+}
+
+impl DpiPort for WindowsDpiAdapter {
+    fn current_dpi_percent(&self) -> u32 {
+        current_dpi_percent()
+    }
+
+    fn apply_ignore_scaling(&self, target_path: &str) -> Result<Box<dyn RestoreGuard>, String> {
+        Ok(Box::new(DpiOverrideGuard::apply_ignore_scaling(
+            target_path,
+        )?))
     }
 }

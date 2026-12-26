@@ -1,24 +1,36 @@
-[package]
-name = "visual-novel-launcher"
+[workspace]
+resolver = "3"
+members = [
+    "crates/vnl-domain",
+    "crates/vnl-app",
+    "crates/vnl-storage-json",
+    "crates/vnl-platform-windows",
+    "crates/vnl-ui",
+    "crates/vnl-bin",
+]
+default-members = ["crates/vnl-bin"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
-[[bin]]
-name = "VisualNovelLauncher"
-path = "src/main.rs"
-
-[lints.rust]
+[workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
-[lints.clippy]
+[workspace.lints.clippy]
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
 undocumented_unsafe_blocks = "warn"
 dbg_macro = "warn"
 todo = "warn"
 
-[dependencies]
+[workspace.dependencies]
+vnl-domain = { path = "crates/vnl-domain" }
+vnl-app = { path = "crates/vnl-app" }
+vnl-storage-json = { path = "crates/vnl-storage-json" }
+vnl-platform-windows = { path = "crates/vnl-platform-windows" }
+vnl-ui = { path = "crates/vnl-ui" }
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
