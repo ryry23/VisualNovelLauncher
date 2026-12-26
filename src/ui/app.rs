@@ -482,6 +482,11 @@ impl LauncherApp {
         let restore_delay_ms =
             parse_clamped_i32(editor.restore_delay_ms.read(cx).value(), 500, 0, 10000);
 
+        let editing_index = editor.editing_index;
+        let existing_last_launched_at = editing_index
+            .and_then(|idx| self.profiles.get(idx))
+            .and_then(|p| p.last_launched_at.clone());
+
         let profile = AppProfile {
             name,
             path,
@@ -493,8 +498,8 @@ impl LauncherApp {
             height,
             refresh_rate,
             restore_delay_ms,
+            last_launched_at: existing_last_launched_at,
         };
-        let editing_index = editor.editing_index;
 
         match editing_index {
             Some(idx) if idx < self.profiles.len() => {
@@ -608,7 +613,10 @@ impl LauncherApp {
         if self.running {
             return;
         }
-        let Some(profile) = self.selected.and_then(|i| self.profiles.get(i)).cloned() else {
+        let Some(selected_idx) = self.selected else {
+            return;
+        };
+        let Some(profile) = self.profiles.get(selected_idx).cloned() else {
             return;
         };
         if !Path::new(&profile.path).is_file() {
@@ -619,6 +627,10 @@ impl LauncherApp {
             cx.notify();
             return;
         }
+
+        self.profiles[selected_idx].last_launched_at =
+            Some(crate::win32::current_local_timestamp());
+        self.save_profiles();
 
         self.running = true;
         self.banner = None;

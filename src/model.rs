@@ -44,6 +44,8 @@ pub struct AppProfile {
     pub refresh_rate: i32,
     #[serde(default = "default_restore_delay_ms")]
     pub restore_delay_ms: i32,
+    #[serde(default)]
+    pub last_launched_at: Option<String>,
 }
 
 impl Default for AppProfile {
@@ -59,6 +61,7 @@ impl Default for AppProfile {
             height: 600,
             refresh_rate: 60,
             restore_delay_ms: 500,
+            last_launched_at: None,
         }
     }
 }
@@ -154,11 +157,13 @@ mod tests {
         assert_eq!(parsed[0].name, "Sample VN");
         assert_eq!(parsed[0].width, 1280);
         assert!(parsed[0].ignore_dpi_scaling);
+        assert_eq!(parsed[0].last_launched_at, None);
 
         let serialized = serde_json::to_string_pretty(&parsed).expect("serialize");
         assert!(serialized.contains("\"Name\""));
         assert!(serialized.contains("\"ChangeRefreshRate\""));
         assert!(serialized.contains("\"RestoreDelayMs\""));
+        assert!(serialized.contains("\"LastLaunchedAt\""));
     }
 
     #[test]

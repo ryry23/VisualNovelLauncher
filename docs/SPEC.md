@@ -36,7 +36,7 @@
 
 - 保存先：`VisualNovelLauncher.exe` と同じフォルダの `profiles.json`。
 - JSON 配列形式で `AppProfile` を保存する（PascalCase フィールド名、整形出力）。
-- フィールド：`Name`, `Path`, `Arguments`, `ChangeResolution`, `ChangeRefreshRate`（既定 `true`）, `IgnoreDpiScaling`, `Width`（既定 `800`）, `Height`（既定 `600`）, `RefreshRate`（既定 `60`）, `RestoreDelayMs`（既定 `500`）。
+- フィールド：`Name`, `Path`, `Arguments`, `ChangeResolution`, `ChangeRefreshRate`（既定 `true`）, `IgnoreDpiScaling`, `Width`（既定 `800`）, `Height`（既定 `600`）, `RefreshRate`（既定 `60`）, `RestoreDelayMs`（既定 `500`）, `LastLaunchedAt`（最終起動日時 `YYYY-MM-DD HH:MM:SS` または `null`、起動時に記録）。
 - 既存プロパティ名・型の後方互換性を維持する。
 
 ## 現行版の制約

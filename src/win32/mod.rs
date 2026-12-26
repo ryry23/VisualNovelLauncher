@@ -21,3 +21,12 @@ pub(crate) fn from_wide_null(slice: &[u16]) -> String {
     let len = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
     String::from_utf16_lossy(&slice[..len])
 }
+
+pub fn current_local_timestamp() -> String {
+    // SAFETY: `GetLocalTime` writes the current local system time into a stack-allocated `SYSTEMTIME`.
+    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
+    )
+}
