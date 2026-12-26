@@ -91,6 +91,78 @@ impl AppProfile {
             format!("システム設定（{current_dpi_percent}%）")
         }
     }
+
+    pub fn mini_summary(&self) -> String {
+        let mut parts = Vec::new();
+        if self.change_resolution {
+            parts.push(format!("{}×{}", self.width, self.height));
+        }
+        if self.change_refresh_rate {
+            parts.push(format!("{}Hz", self.refresh_rate));
+        }
+        if self.ignore_dpi_scaling {
+            parts.push("DPI無視".to_string());
+        }
+        if parts.is_empty() {
+            "変更なし".to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AppSettings {
+    #[serde(default = "default_true")]
+    pub minimize_to_tray_on_close: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            minimize_to_tray_on_close: true,
+        }
+    }
+}
+
+pub struct SettingsStore {
+    file_path: PathBuf,
+}
+
+impl SettingsStore {
+    pub fn default_portable() -> Self {
+        let base_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."));
+        Self {
+            file_path: base_dir.join("settings.json"),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_path(file_path: PathBuf) -> Self {
+        Self { file_path }
+    }
+
+    pub fn load(&self) -> Result<AppSettings, String> {
+        if !self.file_path.exists() {
+            return Ok(AppSettings::default());
+        }
+        let raw = std::fs::read_to_string(&self.file_path)
+            .map_err(|err| format!("settings.json を読み込めませんでした: {err}"))?;
+        let trimmed = raw.trim_start_matches('\u{feff}');
+        serde_json::from_str(trimmed)
+            .map_err(|err| format!("settings.json の解析に失敗しました: {err}"))
+    }
+
+    pub fn save(&self, settings: &AppSettings) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(settings)
+            .map_err(|err| format!("settings.json のシリアライズに失敗しました: {err}"))?;
+        std::fs::write(&self.file_path, json)
+            .map_err(|err| format!("settings.json を保存できませんでした: {err}"))
+    }
 }
 
 pub struct ProfileStore {
@@ -199,5 +271,51 @@ mod tests {
         assert_eq!(store.load().expect("reload"), profiles);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_store_defaults_and_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "vnl-settings-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let store = SettingsStore::with_path(dir.join("settings.json"));
+
+        let initial = store.load().expect("load missing settings");
+        assert!(initial.minimize_to_tray_on_close);
+
+        let updated = AppSettings {
+            minimize_to_tray_on_close: false,
+        };
+        store.save(&updated).expect("save settings");
+        assert_eq!(store.load().expect("reload settings"), updated);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mini_summary_formats_active_options() {
+        let profile = AppProfile {
+            change_resolution: true,
+            width: 1280,
+            height: 720,
+            change_refresh_rate: true,
+            refresh_rate: 60,
+            ignore_dpi_scaling: true,
+            ..AppProfile::default()
+        };
+        assert_eq!(profile.mini_summary(), "1280×720 · 60Hz · DPI無視");
+
+        let plain = AppProfile {
+            change_resolution: false,
+            change_refresh_rate: false,
+            ignore_dpi_scaling: false,
+            ..AppProfile::default()
+        };
+        assert_eq!(plain.mini_summary(), "変更なし");
     }
 }

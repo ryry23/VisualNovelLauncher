@@ -5,6 +5,7 @@ pub mod icon;
 pub mod launch;
 pub mod process;
 pub mod shortcut;
+pub mod tray;
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
