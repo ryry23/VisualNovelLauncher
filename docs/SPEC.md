@@ -7,34 +7,36 @@
 ## 目的
 
 - アプリ表示名・ウィンドウタイトル：`Visual Novel Launcher`
-- 配布 EXE：`VisualNovelLauncher.exe`（Windows 10 / 11 x64、.NET 8 WinForms、MIT License）
-- 配布物：GitHub Releases の `VisualNovelLauncher-v<version>-win-x64.zip`（軽量版・.NET 8 Desktop Runtime 要、同梱：`LICENSE` / `README.md`）。設定ファイルは同梱しない。
+- 配布 EXE：`VisualNovelLauncher.exe`（Windows 10 / 11 x64、Rust + GPUI ネイティブ単一 EXE、追加ランタイム不要、MIT License）
+- 配布物：GitHub Releases の `VisualNovelLauncher-v<version>-win-x64.zip`（同梱：`VisualNovelLauncher.exe` / `LICENSE` / `README.md`）。設定ファイルは同梱しない。
 - ビジュアルノベルごとに解像度・リフレッシュレート・DPI スケーリング・起動引数を切り替え、ゲーム終了後に起動前の表示設定へ自動復帰する。
 
 ## 対応形式と登録
 
 - 対応ファイル：`.exe` および `.lnk`（ショートカット）
 - 登録方法：
-  - `+` ボタンからダイアログで追加
-  - メインウィンドウまたは一覧へのドラッグ＆ドロップ（`.exe` / `.lnk` のみ受付、起動中は拒否）
+  - `+ 追加` ボタンからモーダルで追加
+  - メインウィンドウへのドラッグ＆ドロップ（`.exe` / `.lnk` のみ受付、起動中は拒否）
 - 自動補完：登録対象（`.lnk` の場合は解決先ターゲット）のアイコンと拡張子を除いたファイル名を初期値として取得する。
-- 並び替え・編集・削除：`↑` / `↓`、`編集`、`−`（確認ダイアログあり）。起動中はすべての操作ボタンを無効化し、ウィンドウを閉じる操作も抑止する。
+- 並び替え・編集・削除：カード／行のドラッグ＆ドロップで並び替え、右クリックメニューから `起動`・`編集`・`削除`（確認モーダルあり）を実行する。起動中はすべての操作を無効化し、ウィンドウを閉じる操作も抑止する。
+- 表示切替：上部バーのアイコンボタンから **横長カード（既定）／正方形カード／1 列リスト** を即座に切り替えられる。
+- 起動：一覧のダブルクリック、右クリックメニュー、または下部バー右端の `起動` ボタンで実行する。
 
 ## 表示・DPI 切替と起動フロー
 
-1. 対象ファイル存在確認後、起動前状態（現在の表示モード `DevMode` と対象 EXE の既存 PID 一覧）を取得する。
+1. 対象ファイル存在確認後、起動前状態（現在の表示モード `DEVMODEW` と対象 EXE の既存 PID 一覧）を取得する。
 2. `ChangeResolution` または `ChangeRefreshRate` が有効な場合、指定された解像度／リフレッシュレートへ切り替える（両方オフなら表示設定を変更しない）。
 3. `IgnoreDpiScaling` が有効な場合、対象 EXE パスに対して `HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers` へ `HIGHDPIAWARE` を一時適用する。
-4. `UseShellExecute = true` で起動し、新規起動した対象プロセスの終了を監視する（ランチャー経由の起動にも対応し、ランチャー終了後 10 秒の猶予を持つ）。
-5. `finally` で以下を必ず実行する：
-   - DPI 互換設定の復元（元が未設定なら値削除、既存値があれば復元）
-   - 表示モード変更時は `RestoreDelayMs` ミリ秒待機後に元の `DevMode` へ復帰
+4. `ShellExecuteExW`（`SEE_MASK_NOCLOSEPROCESS`）で起動し、新規起動した対象プロセスの終了を監視する（ランチャー経由の起動にも対応し、ランチャー終了後 10 秒の猶予を持つ）。
+5. 終了時・エラー時を問わず以下を必ず実行する：
+   - DPI 互換設定の復元（`Drop` ガードにより、元が未設定なら値削除、既存値があれば復元）
+   - 表示モード変更時は `RestoreDelayMs` ミリ秒待機後に元の `DEVMODEW` へ復帰
 
 ## 保存形式（ポータブル運用）
 
-- 保存先：`VisualNovelLauncher.exe` と同じフォルダの `profiles.json`（`AppContext.BaseDirectory` 直下）。
-- JSON 配列形式で `AppProfile` を保存する（`WriteIndented = true`、`DefaultIgnoreCondition = Never`）。
-- フィールド：`Name`, `Path`, `Arguments`, `ChangeResolution`, `ChangeRefreshRate`（既定 `true`）, `IgnoreDpiScaling`, `Width`（既定 `800`）, `Height`（既定 `600`）, `RefreshRate`（既定 `60`）, `RestoreDelayMs`（既定 `500`）。
+- 保存先：`VisualNovelLauncher.exe` と同じフォルダの `profiles.json`。
+- JSON 配列形式で `AppProfile` を保存する（PascalCase フィールド名、整形出力）。
+- フィールド：`Name`, `Path`, `Arguments`, `ChangeResolution`, `ChangeRefreshRate`（既定 `true`）, `IgnoreDpiScaling`, `Width`（既定 `800`）, `Height`（既定 `600`）, `RefreshRate`（既定 `60`）, `RestoreDelayMs`（既定 `500`）, `LastLaunchedAt`（最終起動日時 `YYYY-MM-DD HH:MM:SS` または `null`、起動時に記録）。
 - 既存プロパティ名・型の後方互換性を維持する。
 
 ## 現行版の制約
