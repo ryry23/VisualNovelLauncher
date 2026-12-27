@@ -18,12 +18,12 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CW_USEDEFAULT, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
     DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetCursorPos, GetMessageW, GetWindowLongPtrW, HICON, ICONINFO, IDI_APPLICATION, KillTimer,
-    LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, TPM_BOTTOMALIGN,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
-    WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    GetCursorPos, GetMessageW, GetWindowLongPtrW, HICON, ICONINFO, IDI_APPLICATION, LoadIconW,
+    MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SetForegroundWindow, SetWindowLongPtrW, TPM_BOTTOMALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
+    WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{GUID, PCWSTR};
 
@@ -33,8 +33,6 @@ const WM_TRAYICON: u32 = WM_APP + 1;
 const WM_TRAY_SET_VISIBLE: u32 = WM_APP + 2;
 pub(crate) const WM_TRAY_SHOW_LAUNCHER: u32 = WM_APP + 3;
 const TRAY_ICON_ID: u32 = 1;
-const HOVER_TIMER_ID: usize = 1;
-const HOVER_OPEN_DELAY_MS: u32 = 140;
 const MENU_ID_OPEN_LAUNCHER: usize = 1001;
 const MENU_ID_QUIT_APP: usize = 1002;
 
@@ -47,10 +45,6 @@ impl TrayPort for WindowsTrayAdapter {
     ) -> Result<(Box<dyn TrayHandlePort>, Receiver<TrayEvent>), String> {
         let (handle, rx) = TrayHandle::start(initially_visible)?;
         Ok((Box::new(handle), rx))
-    }
-
-    fn cursor_pos(&self) -> Option<(i32, i32)> {
-        cursor_pos()
     }
 
     fn work_area_for_point(&self, x: i32, y: i32) -> TrayWorkArea {
@@ -175,7 +169,6 @@ struct TrayState {
     hicon: HICON,
     owns_icon: bool,
     visible: bool,
-    hover_timer_armed: bool,
     taskbar_created_msg: u32,
 }
 
@@ -282,7 +275,6 @@ fn run_tray_thread(
         hicon,
         owns_icon,
         visible: false,
-        hover_timer_armed: false,
         taskbar_created_msg,
     });
 
@@ -344,16 +336,7 @@ unsafe extern "system" fn tray_wnd_proc(
             }
             WM_TRAYICON => {
                 let mouse_msg = (lparam.0 & 0xffff) as u32;
-                if mouse_msg == WM_MOUSEMOVE {
-                    if !state.hover_timer_armed {
-                        // SAFETY: Arms a one-shot hover delay timer on the tray window.
-                        unsafe {
-                            let _ = SetTimer(Some(hwnd), HOVER_TIMER_ID, HOVER_OPEN_DELAY_MS, None);
-                        }
-                        state.hover_timer_armed = true;
-                    }
-                } else if mouse_msg == WM_LBUTTONUP {
-                    cancel_hover_timer(hwnd, state);
+                if mouse_msg == WM_LBUTTONUP {
                     let (cx, cy) = cursor_pos().unwrap_or((0, 0));
                     let icon_rect = tray_icon_rect(hwnd, cx, cy);
                     let _ = state.tx.send(TrayEvent::LeftClick {
@@ -362,29 +345,11 @@ unsafe extern "system" fn tray_wnd_proc(
                         icon_rect,
                     });
                 } else if mouse_msg == WM_RBUTTONUP || mouse_msg == WM_CONTEXTMENU {
-                    cancel_hover_timer(hwnd, state);
                     show_context_menu(hwnd, &state.tx);
                 }
                 return LRESULT(0);
             }
-            WM_TIMER => {
-                if wparam.0 == HOVER_TIMER_ID {
-                    cancel_hover_timer(hwnd, state);
-                    if let Some((cx, cy)) = cursor_pos() {
-                        let icon_rect = tray_icon_rect(hwnd, cx, cy);
-                        if icon_rect.expanded(4).contains(cx, cy) {
-                            let _ = state.tx.send(TrayEvent::Hover {
-                                cursor_x: cx,
-                                cursor_y: cy,
-                                icon_rect,
-                            });
-                        }
-                    }
-                    return LRESULT(0);
-                }
-            }
             WM_CLOSE => {
-                cancel_hover_timer(hwnd, state);
                 // SAFETY: Triggers `WM_DESTROY` for clean teardown.
                 let _ = unsafe { DestroyWindow(hwnd) };
                 return LRESULT(0);
@@ -413,16 +378,6 @@ unsafe extern "system" fn tray_wnd_proc(
 
     // SAFETY: Forward unhandled messages to the default Win32 window procedure.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-}
-
-fn cancel_hover_timer(hwnd: HWND, state: &mut TrayState) {
-    if state.hover_timer_armed {
-        // SAFETY: Cancels the timer previously registered with `SetTimer`.
-        unsafe {
-            let _ = KillTimer(Some(hwnd), HOVER_TIMER_ID);
-        }
-        state.hover_timer_armed = false;
-    }
 }
 
 fn tray_icon_rect(hwnd: HWND, fallback_x: i32, fallback_y: i32) -> ScreenRect {

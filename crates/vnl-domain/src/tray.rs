@@ -7,19 +7,6 @@ pub struct ScreenRect {
 }
 
 impl ScreenRect {
-    pub fn contains(self, x: i32, y: i32) -> bool {
-        x >= self.left && x <= self.right && y >= self.top && y <= self.bottom
-    }
-
-    pub fn expanded(self, pad: i32) -> Self {
-        Self {
-            left: self.left - pad,
-            top: self.top - pad,
-            right: self.right + pad,
-            bottom: self.bottom + pad,
-        }
-    }
-
     pub fn center_x(self) -> i32 {
         self.left + (self.right - self.left) / 2
     }
@@ -27,11 +14,6 @@ impl ScreenRect {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
-    Hover {
-        cursor_x: i32,
-        cursor_y: i32,
-        icon_rect: ScreenRect,
-    },
     LeftClick {
         cursor_x: i32,
         cursor_y: i32,

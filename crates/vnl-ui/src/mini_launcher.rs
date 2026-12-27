@@ -29,7 +29,7 @@ impl MiniLauncherApp {
             if window.is_window_active() {
                 this.activated_once = true;
             } else if this.activated_once {
-                cx.global_mut::<AppRuntime>().mini_track = None;
+                cx.global_mut::<AppRuntime>().mini_window = None;
                 window.remove_window();
             }
         })

@@ -344,9 +344,6 @@ mod tests {
         ) -> Result<(Box<dyn TrayHandlePort>, Receiver<TrayEvent>), String> {
             Err("unused".to_string())
         }
-        fn cursor_pos(&self) -> Option<(i32, i32)> {
-            None
-        }
         fn work_area_for_point(&self, _x: i32, _y: i32) -> TrayWorkArea {
             TrayWorkArea {
                 left: 0,
