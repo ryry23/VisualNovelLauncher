@@ -48,7 +48,6 @@ pub trait TrayPort: Send + Sync {
         &self,
         initially_visible: bool,
     ) -> Result<(Box<dyn TrayHandlePort>, Receiver<TrayEvent>), String>;
-    fn cursor_pos(&self) -> Option<(i32, i32)>;
     fn work_area_for_point(&self, x: i32, y: i32) -> TrayWorkArea;
 }
 

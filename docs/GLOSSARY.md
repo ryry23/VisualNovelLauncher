@@ -23,7 +23,7 @@
 | **復元ガード** | `RestoreGuard` | - | `Drop` および明示的 `restore() -> Result<(), String>` で元の状態を復元する統一 trait | - | 手動復元のみに依存しない |
 | **起動状態** | `LaunchState` | 実行中… / 〇〇 を実行中 | 起動要求から適用・実行・復元・完了/失敗までを表す純粋な状態機械 | - | `vnl-domain` に UI 表示文言を持たせない（`vnl-ui::runtime::launch_status_text` で変換） |
 | **表示レイアウト** | `ViewMode` | 横長カード / 正方形カード / リスト | 一覧の描画形式（`WideCard` / `SquareCard` / `List`） | - | `SlimList` は使わず `List` に統一する |
-| **ミニランチャー** | `MiniLauncher` / `MiniLauncherApp` | **クイック起動**（見出し） | タスクトレイアイコンのホバー／左クリックで開く簡易起動ポップアップ | - | 機能名・内部名は「ミニランチャー」、UI 見出しは意図的に「クイック起動」 |
+| **ミニランチャー** | `MiniLauncher` / `MiniLauncherApp` | **クイック起動**（見出し） | タスクトレイアイコンの左クリックで開く簡易起動ポップアップ | - | 機能名・内部名は「ミニランチャー」、UI 見出しは意図的に「クイック起動」 |
 | **トレイに収納** | `minimize_to_tray_on_close` | ウィンドウ終了時にタスクトレイに収納 | ウィンドウを閉じても終了せずタスクトレイへ常駐する動作 | `MinimizeToTrayOnClose` | 「最小化」と区別する |
 | **プラットフォーム能力** | `PlatformCapabilities` | - | 実行環境の機能差（DPI 互換上書き可否、対応拡張子、保存先フォルダ） | - | UI 内にプラットフォーム分岐を散らさない |
 | **最終起動日時** | `last_launched_at` | - | ローカル時刻 `YYYY-MM-DD HH:MM:SS`（未起動は `null`） | `LastLaunchedAt` | - |
